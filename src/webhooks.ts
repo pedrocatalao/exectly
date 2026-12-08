@@ -1,0 +1,112 @@
+// GitHub App webhooks: installation lifecycle and workflow_run results.
+
+import { resumeAccount } from './dispatcher.ts';
+import type { Env } from './env.ts';
+import { HttpError, hexToBytes, hmacSha256, json, timingSafeEqual } from './util.ts';
+
+interface InstallationEvent {
+  action: string;
+  installation: { id: number; account: { id: number; login: string; type: string; avatar_url: string } };
+}
+
+interface WorkflowRunEvent {
+  action: string;
+  workflow_run: {
+    id: number;
+    status: string;
+    conclusion: string | null;
+    html_url: string;
+    run_started_at: string | null;
+    updated_at: string;
+  };
+}
+
+export async function handleWebhook(req: Request, env: Env): Promise<Response> {
+  const body = await req.text();
+  const signature = req.headers.get('x-hub-signature-256') ?? '';
+  const expected = await hmacSha256(env.GITHUB_WEBHOOK_SECRET, body);
+  if (!signature.startsWith('sha256=') || !timingSafeEqual(hexToBytes(signature.slice(7)), expected)) {
+    throw new HttpError(401, 'Bad signature');
+  }
+
+  const event = req.headers.get('x-github-event');
+  const payload = JSON.parse(body);
+  const now = Date.now();
+
+  switch (event) {
+    case 'installation':
+      await onInstallation(env, payload as InstallationEvent, now);
+      break;
+    case 'workflow_run':
+      await onWorkflowRun(env, payload as WorkflowRunEvent);
+      break;
+    default:
+      // ping, installation_repositories, …: nothing to do.
+      break;
+  }
+  return json({ ok: true });
+}
+
+async function onInstallation(env: Env, e: InstallationEvent, now: number): Promise<void> {
+  const { id, account } = e.installation;
+  switch (e.action) {
+    case 'created':
+    case 'new_permissions_accepted':
+    case 'unsuspend':
+      // Attach (or re-attach) the installation to the account. A reinstall
+      // brings a new installation id; the account and its schedules stay.
+      await env.DB.prepare(
+        `INSERT INTO accounts (id, login, type, avatar_url, installation_id, suspended, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6, ?6)
+         ON CONFLICT(id) DO UPDATE SET login = excluded.login, avatar_url = excluded.avatar_url,
+           installation_id = excluded.installation_id, suspended = 0, updated_at = excluded.updated_at`,
+      )
+        .bind(account.id, account.login, account.type, account.avatar_url, id, now)
+        .run();
+      await resumeAccount(env, account.id, ['uninstalled', 'suspended']);
+      break;
+    case 'suspend':
+    case 'deleted': {
+      const deleted = e.action === 'deleted';
+      await env.DB.batch([
+        deleted
+          ? env.DB.prepare(`UPDATE accounts SET installation_id = NULL, updated_at = ? WHERE id = ? AND installation_id = ?`).bind(now, account.id, id)
+          : env.DB.prepare(`UPDATE accounts SET suspended = 1, updated_at = ? WHERE id = ? AND installation_id = ?`).bind(now, account.id, id),
+        env.DB.prepare(
+          `UPDATE schedules SET enabled = 0, next_run_at = NULL, pause_kind = ?1, paused_reason = ?2, updated_at = ?3
+            WHERE account_id = ?4 AND enabled = 1
+              -- only if the event was about the current installation (not a stale one after a reinstall)
+              AND EXISTS (SELECT 1 FROM accounts WHERE id = ?4 AND (installation_id IS NULL OR suspended = 1))`,
+        ).bind(
+          deleted ? 'uninstalled' : 'suspended',
+          deleted
+            ? 'Paused: the App was uninstalled from this account. Reinstalling it resumes this schedule.'
+            : 'Paused: the App installation is suspended. Unsuspending it resumes this schedule.',
+          now,
+          account.id,
+        ),
+      ]);
+      break;
+    }
+  }
+}
+
+async function onWorkflowRun(env: Env, e: WorkflowRunEvent): Promise<void> {
+  if (e.action !== 'in_progress' && e.action !== 'completed') return;
+  const r = e.workflow_run;
+  // Only runs we dispatched have a row; for every other run this matches nothing.
+  await env.DB.prepare(
+    `UPDATE runs SET status = ?, conclusion = ?, html_url = COALESCE(html_url, ?),
+            started_at = COALESCE(started_at, ?), completed_at = ?
+      WHERE workflow_run_id = ?`,
+  )
+    .bind(
+      r.status,
+      r.conclusion,
+      r.html_url,
+      r.run_started_at ? Date.parse(r.run_started_at) : null,
+      e.action === 'completed' ? Date.parse(r.updated_at) : null,
+      r.id,
+    )
+    .run();
+}

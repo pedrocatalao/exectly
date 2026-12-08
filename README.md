@@ -1,0 +1,215 @@
+# Exectly
+
+**Cron for GitHub Actions that runs on time.**
+
+GitHub's `on: schedule` is best-effort: under load, runs start hours late or never start. Exectly is a small Cloudflare Worker that ticks every minute and starts your workflows through `workflow_dispatch`, which GitHub runs right away. It comes with a web UI, "Sign in with GitHub", and per-organization dashboards. It fits in Cloudflare's free plan.
+
+You host it on your own Cloudflare account, as your own GitHub App.
+
+## How it works
+
+```
+Cloudflare cron (* * * * *)
+  └─ Worker tick ── D1: schedules due now? ──► GitHub App installation token
+                                                 └─ POST /repos/{o}/{r}/actions/workflows/{id}/dispatches
+GitHub ── workflow_run webhook ──► Worker ── D1: run status/conclusion
+Browser ── UI + JSON API ──► Worker ── GitHub (what can this user see?)
+```
+
+- **A GitHub App** with Actions read & write and Contents read-only, installed on the accounts and repos you pick. The Worker signs a JWT with the App's private key and swaps it for a short-lived installation token for each dispatch. Nobody pastes a token anywhere.
+- **Organizations are GitHub's.** An organization in Exectly is the GitHub account (org or user) the App is installed on, under the same name. Access is checked against GitHub when you sign in and every 5 minutes after:
+  - If you can read a repo on GitHub, you see its schedules and runs.
+  - If you can push to it, you can create, edit, pause or delete them.
+  - People who leave the org on GitHub lose access here too.
+- **Sign-in uses the App's user authorization.** The user token is kept encrypted (AES-GCM) in the session row. It is only used to ask GitHub what you can access; dispatches never use it.
+- **Run results:** each dispatch records how late it was. When the run finishes, the `workflow_run` webhook adds success or failure, duration and a link.
+- **Time zones:** schedules run in the IANA time zone you pick. If a run falls in the hour skipped by a daylight-saving change, it moves forward to the next valid time. If it falls in the repeated hour, it runs once.
+- **Missed ticks aren't replayed.** If the Worker was down, a late schedule runs once, then continues normally.
+- **Schedules belong to the org, not to a person.** Each one is attached to the GitHub account's permanent id and the repo; who created it is only recorded. People can leave and the App can be reinstalled (which gives it a new installation id), and the schedules stay put.
+- **Auto-pause:** after 10 dispatch failures in a row, or when the App is uninstalled or suspended, the schedule pauses and says why. Reinstalling or unsuspending resumes what that pause stopped. Schedules someone paused by hand stay paused.
+
+Only workflows with `on: workflow_dispatch` on their default branch can be scheduled. `workflow_call` can't be triggered from outside GitHub.
+
+## Free-tier budget
+
+These are Cloudflare Workers Free limits, checked against Cloudflare's docs in December 2026:
+
+| Limit | Free plan | How Exectly uses it |
+|---|---|---|
+| Requests | 100,000 / day | 1,440 ticks, plus UI traffic, plus webhooks |
+| CPU per invocation | 10 ms | Signing, HMAC and AES all run natively in WebCrypto. Workflow YAML is parsed once per file version and cached. |
+| Subrequests per invocation | 50 | Each tick dispatches up to **20** schedules (`MAX_DISPATCHES_PER_TICK`). That's at most 20 token fetches plus 20 dispatches. Anything beyond waits for the next minute. |
+| D1 queries per invocation | 50 | Each tick uses 1 select, then 1 claim and 1 insert per schedule: 41 at most |
+| D1 rows read / written | 5M / 100k per day | Each dispatch writes about 3–5 rows (claim, run, trigger, indexes). That's roughly 20k+ dispatches a day before you hit the write cap. |
+| Cron triggers | 5 per account | Uses 1 |
+
+In practice that covers hundreds of schedules, including a few that run every minute. Each tick holds at most 20 dispatches. If many schedules land on the same minute (for example 50 at `0 * * * *`), the rest go out a minute or two later.
+
+`workflow_run` webhooks arrive for **every** run in the installed repos, not only the ones Exectly started. Each costs one Worker request and an indexed lookup that writes nothing. Install the App only on the repos you schedule.
+
+## Setup
+
+You need a Cloudflare account (the free plan is enough), Node 22.18 or newer (the tests run TypeScript directly), and a GitHub account.
+
+### 1. Install and create the database
+
+```bash
+npm install
+```
+
+```bash
+npx wrangler login
+```
+
+```bash
+npx wrangler d1 create exectly
+```
+
+Copy the `database_id` it prints into `wrangler.jsonc`, replacing `00000000-…`.
+
+```bash
+npm run db:migrate:remote
+```
+
+### 2. Pick the URL
+
+The first deploy gives you `https://exectly.<your-subdomain>.workers.dev`. You can also add a custom domain later. Set it as `APP_URL` in `wrangler.jsonc`. The GitHub App needs this URL in the next step, so if you don't know your workers.dev subdomain yet, run `npx wrangler deploy` once now. It will deploy without secrets, which is fine.
+
+### 3. Create the GitHub App
+
+On GitHub, go to **Settings → Developer settings → GitHub Apps → New GitHub App**. For an org-owned App, use the org's settings instead.
+
+| Field | Value |
+|---|---|
+| GitHub App name | e.g. `Exectly` (it must be unique on GitHub). Its URL slug is `GITHUB_APP_SLUG`. |
+| Homepage URL | your `APP_URL` |
+| Callback URL | `APP_URL/auth/callback`. Add `http://localhost:8787/auth/callback` as a second one for local development. |
+| Expire user authorization tokens | ✅ on |
+| Request user authorization (OAuth) during installation | off |
+| Setup URL (optional) | `APP_URL/`, with ✅ Redirect on update |
+| Webhook → Active | ✅ |
+| Webhook URL | `APP_URL/webhooks/github` |
+| Webhook secret | the output of `openssl rand -hex 32` (keep it for step 4) |
+
+**Repository permissions:**
+- Actions: **Read and write**, to dispatch workflows and receive `workflow_run`.
+- Contents: **Read-only**, to read workflow files and their inputs.
+- Metadata: Read-only (GitHub requires it).
+
+No organization or account permissions are needed.
+
+**Subscribe to events:** ✅ **Workflow run**. Installation events are always sent.
+
+**Where can this GitHub App be installed:**
+- **Only on this account** if it's just for you and your orgs.
+- **Any account** if you want other people or orgs to use your instance.
+
+Click **Create GitHub App**, then on the App's page:
+1. Note the **Client ID** (it starts with `Iv`). It goes in `wrangler.jsonc` as `GITHUB_CLIENT_ID`.
+2. Click **Generate a new client secret** and copy it.
+3. Under **Private keys**, click **Generate a private key**. A `.pem` file downloads.
+
+### 4. Secrets and config
+
+Set `GITHUB_CLIENT_ID`, `GITHUB_APP_SLUG` and `APP_URL` in `wrangler.jsonc`, then add the secrets:
+
+```bash
+npx wrangler secret put GITHUB_CLIENT_SECRET
+```
+
+```bash
+npx wrangler secret put GITHUB_APP_PRIVATE_KEY < ~/Downloads/your-app.private-key.pem
+```
+
+```bash
+npx wrangler secret put GITHUB_WEBHOOK_SECRET
+```
+
+```bash
+openssl rand -base64 32 | npx wrangler secret put SESSION_SECRET
+```
+
+The `.pem` can stay in the PKCS#1 format GitHub gives you, because the Worker converts it. Delete the downloaded file once it's stored.
+
+Changing `SESSION_SECRET` signs everyone out.
+
+### 5. Deploy
+
+```bash
+npm run deploy
+```
+
+### 6. Install the App and schedule something
+
+1. Open `https://github.com/apps/<GITHUB_APP_SLUG>/installations/new`, choose your account or an org, and pick the repos.
+2. In the workflow you want to run, add `workflow_dispatch` (you can keep the other triggers):
+
+   ```yaml
+   on:
+     workflow_dispatch:
+       inputs:            # optional; Exectly shows these as a form
+         theme:
+           type: choice
+           options: [dark, light]
+   ```
+
+3. Open `APP_URL`, sign in with GitHub, click **New schedule**, and pick the repo, workflow, cron and time zone.
+4. Once it runs reliably, remove the workflow's `schedule:` trigger so it doesn't run twice.
+
+## Local development
+
+```bash
+cp .dev.vars.example .dev.vars
+```
+
+Fill in `.dev.vars`. A second "dev" GitHub App with the localhost callback keeps production untouched. Then:
+
+```bash
+npm run db:migrate:local
+```
+
+```bash
+npm run dev
+```
+
+The UI is at http://localhost:8787. Use `localhost`, not `127.0.0.1`, because the sign-in cookie and Origin check follow `APP_URL`. To fire a tick by hand:
+
+```bash
+curl "http://localhost:8787/__scheduled?cron=*+*+*+*+*"
+```
+
+GitHub can't deliver webhooks to localhost. To test run results locally, put a tunnel in front, such as `cloudflared tunnel --url http://localhost:8787`, and set the dev App's webhook URL to it.
+
+```bash
+npm test
+```
+
+```bash
+npm run typecheck
+```
+
+The tests cover cron parsing and time zones (including DST), reading `workflow_dispatch` inputs from YAML, and RS256 signing with PKCS#1 and PKCS#8 keys. They use Node's built-in test runner, which runs TypeScript directly.
+
+## Layout
+
+```
+wrangler.jsonc          Worker, cron trigger, D1 binding, static assets
+migrations/             D1 schema
+src/index.ts            fetch + scheduled entry points
+src/dispatcher.ts       the per-minute tick
+src/cron.ts             cron parser, next-run in a time zone, descriptions
+src/github.ts           App JWT, installation tokens, dispatch
+src/auth.ts             sign-in, sessions, token refresh
+src/access.ts           what a user can see/edit, from GitHub
+src/workflows.ts        find dispatchable workflows and their inputs
+src/webhooks.ts         installation + workflow_run events
+src/api.ts              JSON API for the UI
+public/                 UI: plain HTML/CSS/JS, no build step
+```
+
+## Not yet
+
+- Fan-out through Cloudflare Queues, for when one minute has more than 20 dispatches. The free plan's Queues allow about 3,300 messages a day.
+- Notifications when a run fails (email, Slack, a GitHub issue).
+- Handling repo renames and transfers automatically. Today, edit or recreate the schedule.
+- A "catch up missed runs" option per schedule.

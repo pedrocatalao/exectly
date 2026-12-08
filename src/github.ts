@@ -1,0 +1,154 @@
+import type { Env } from './env.ts';
+import { b64url, utf8 } from './util.ts';
+
+const API = 'https://api.github.com';
+export const USER_AGENT = 'exectly';
+
+export class GitHubError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+export function ghFetch(token: string, method: string, path: string, body?: unknown): Promise<Response> {
+  const headers: Record<string, string> = {
+    authorization: `Bearer ${token}`,
+    accept: 'application/vnd.github+json',
+    'x-github-api-version': '2022-11-28',
+    'user-agent': USER_AGENT,
+  };
+  if (body !== undefined) headers['content-type'] = 'application/json';
+  return fetch(API + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+}
+
+export async function gh<T>(token: string, method: string, path: string, body?: unknown): Promise<T> {
+  const res = await ghFetch(token, method, path, body);
+  if (!res.ok) throw new GitHubError(res.status, await errorMessage(res));
+  if (res.status === 204) return undefined as T;
+  return (await res.json()) as T;
+}
+
+export async function errorMessage(res: Response): Promise<string> {
+  const text = await res.text();
+  try {
+    const j = JSON.parse(text) as { message?: string; errors?: unknown };
+    if (j.message) return j.errors ? `${j.message}: ${JSON.stringify(j.errors)}` : j.message;
+  } catch {
+    // not JSON
+  }
+  return text.slice(0, 300) || `HTTP ${res.status}`;
+}
+
+/** Fetch every page of a list endpoint that returns `{ [key]: T[] }`. */
+export async function ghPaged<T>(token: string, path: string, key: string, maxPages = 10): Promise<T[]> {
+  const out: T[] = [];
+  const sep = path.includes('?') ? '&' : '?';
+  for (let page = 1; page <= maxPages; page++) {
+    const r = await gh<Record<string, T[]>>(token, 'GET', `${path}${sep}per_page=100&page=${page}`);
+    const items = r[key] ?? [];
+    out.push(...items);
+    if (items.length < 100) break;
+  }
+  return out;
+}
+
+// ---- App authentication ----
+
+/**
+ * WebCrypto only imports PKCS#8. GitHub hands out PKCS#1 ("BEGIN RSA PRIVATE KEY"),
+ * so wrap it: PrivateKeyInfo { version 0, rsaEncryption, OCTET STRING(pkcs1) }.
+ */
+export function pemToPkcs8(pem: string): Uint8Array {
+  const body = pem
+    .replace(/\\n/g, '\n')
+    .replace(/-----(BEGIN|END) [A-Z ]+-----/g, '')
+    .replace(/\s+/g, '');
+  let der: Uint8Array;
+  try {
+    der = Uint8Array.from(atob(body), (c) => c.charCodeAt(0));
+  } catch {
+    throw new Error('GITHUB_APP_PRIVATE_KEY is not a PEM private key');
+  }
+  if (!pem.includes('BEGIN RSA PRIVATE KEY')) return der;
+  const rsaAlgorithm = [0x30, 0x0d, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01, 0x05, 0x00];
+  const inner = [0x02, 0x01, 0x00, ...rsaAlgorithm, 0x04, ...derLength(der.length), ...der];
+  return new Uint8Array([0x30, ...derLength(inner.length), ...inner]);
+}
+
+function derLength(n: number): number[] {
+  if (n < 0x80) return [n];
+  const bytes: number[] = [];
+  for (; n > 0; n >>= 8) bytes.unshift(n & 0xff);
+  return [0x80 | bytes.length, ...bytes];
+}
+
+let keyMemo: { pem: string; key: Promise<CryptoKey> } | null = null;
+function appKey(pem: string): Promise<CryptoKey> {
+  if (keyMemo?.pem !== pem) {
+    const key = crypto.subtle.importKey('pkcs8', pemToPkcs8(pem), { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['sign']);
+    keyMemo = { pem, key };
+  }
+  return keyMemo.key;
+}
+
+/** RS256 JWT identifying the App, valid ~9 minutes (GitHub allows 10). */
+export async function appJwt(env: Env): Promise<string> {
+  const now = Math.floor(Date.now() / 1000);
+  const header = b64url(utf8.encode(JSON.stringify({ alg: 'RS256', typ: 'JWT' })));
+  const payload = b64url(utf8.encode(JSON.stringify({ iat: now - 60, exp: now + 540, iss: env.GITHUB_CLIENT_ID })));
+  const data = `${header}.${payload}`;
+  const sig = await crypto.subtle.sign('RSASSA-PKCS1-v1_5', await appKey(env.GITHUB_APP_PRIVATE_KEY), utf8.encode(data));
+  return `${data}.${b64url(sig)}`;
+}
+
+// Installation tokens live an hour. Keep them per isolate; a warm isolate
+// saves a subrequest per installation per tick.
+const tokenCache = new Map<number, { token: string; expiresAt: number }>();
+
+export async function installationToken(env: Env, installationId: number): Promise<string> {
+  const hit = tokenCache.get(installationId);
+  if (hit && hit.expiresAt - Date.now() > 5 * 60_000) return hit.token;
+  const r = await gh<{ token: string; expires_at: string }>(
+    await appJwt(env),
+    'POST',
+    `/app/installations/${installationId}/access_tokens`,
+  );
+  tokenCache.set(installationId, { token: r.token, expiresAt: Date.parse(r.expires_at) });
+  return r.token;
+}
+
+// ---- dispatch ----
+
+export interface DispatchResult {
+  status: number;
+  error: string | null;
+  runId: number | null;
+  htmlUrl: string | null;
+}
+
+/**
+ * POST /repos/{owner}/{repo}/actions/workflows/{id}/dispatches.
+ * GitHub answers 200 with { workflow_run_id, run_url, html_url }; older
+ * servers answer 204 with no body. Both count as success.
+ */
+export async function dispatchWorkflow(
+  token: string,
+  owner: string,
+  repo: string,
+  workflowId: number,
+  ref: string,
+  inputs: Record<string, string>,
+): Promise<DispatchResult> {
+  try {
+    const path = `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/actions/workflows/${workflowId}/dispatches`;
+    const res = await ghFetch(token, 'POST', path, { ref, inputs });
+    if (!res.ok) return { status: res.status, error: await errorMessage(res), runId: null, htmlUrl: null };
+    if (res.status === 204) return { status: 204, error: null, runId: null, htmlUrl: null };
+    const j = (await res.json().catch(() => ({}))) as { workflow_run_id?: number; html_url?: string };
+    return { status: res.status, error: null, runId: j.workflow_run_id ?? null, htmlUrl: j.html_url ?? null };
+  } catch (e) {
+    return { status: 0, error: e instanceof Error ? e.message : String(e), runId: null, htmlUrl: null };
+  }
+}

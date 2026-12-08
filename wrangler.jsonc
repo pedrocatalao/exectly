@@ -1,0 +1,40 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "exectly",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+
+  // The UI is static files; the Worker only runs first for its own routes.
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/*", "/auth/*", "/webhooks/*"]
+  },
+
+  // One trigger, every minute. Each tick dispatches whatever is due.
+  "triggers": { "crons": ["* * * * *"] },
+
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "exectly",
+      // Replace with the id printed by `npx wrangler d1 create exectly`.
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations"
+    }
+  ],
+
+  // Production values. `.dev.vars` overrides them for `wrangler dev`.
+  // Secrets (set with `wrangler secret put`): GITHUB_CLIENT_SECRET,
+  // GITHUB_APP_PRIVATE_KEY, GITHUB_WEBHOOK_SECRET, SESSION_SECRET.
+  "vars": {
+    "APP_URL": "https://exectly.dev",
+    "GITHUB_APP_SLUG": "exectly-dev",
+    "GITHUB_CLIENT_ID": "Iv23liYsnTV2SL7AVzQn"
+  },
+
+  // Serve the Worker on the domain (Cloudflare creates the DNS record).
+  "routes": [{ "pattern": "exectly.dev", "custom_domain": true }],
+
+  "observability": { "enabled": true }
+}

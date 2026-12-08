@@ -1,0 +1,29 @@
+export interface Env {
+  DB: D1Database;
+  ASSETS: Fetcher;
+
+  /** Public origin of this Worker, e.g. https://exectly.example.workers.dev */
+  APP_URL: string;
+  /** The App's URL slug: github.com/apps/<slug> */
+  GITHUB_APP_SLUG: string;
+  GITHUB_CLIENT_ID: string;
+
+  // Secrets
+  GITHUB_CLIENT_SECRET: string;
+  /** The App's private key, PEM. PKCS#1 (as GitHub downloads it) or PKCS#8. */
+  GITHUB_APP_PRIVATE_KEY: string;
+  GITHUB_WEBHOOK_SECRET: string;
+  /** Random string used to seal user tokens at rest and sign the OAuth state. */
+  SESSION_SECRET: string;
+}
+
+/**
+ * Free plan: 50 subrequests and 50 D1 queries per invocation. A tick spends
+ * up to one token fetch plus one dispatch per schedule (≤ 40 subrequests), and
+ * one select + one claim + one insert per schedule (≤ 41 queries).
+ * Anything beyond this stays due and goes out on the next minute.
+ */
+export const MAX_DISPATCHES_PER_TICK = 20;
+
+/** Runs older than this are deleted once an hour. */
+export const RUN_RETENTION_DAYS = 30;
