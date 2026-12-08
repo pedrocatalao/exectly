@@ -1,13 +1,13 @@
 // JSON API for the UI. Everything except the cron preview needs a session.
 
-import { type Access, findRepo, getAccess, requireWrite } from './access.ts';
+import { type Access, type RepoAccess, findRepo, getAccess, requireWrite } from './access.ts';
 import { type Session, getSession } from './auth.ts';
 import { CronError, describeCron, isValidTimeZone, nextRun, nextRuns, parseCron } from './cron.ts';
 import { type Dispatchable, dispatchSchedule, recordRuns } from './dispatcher.ts';
 import type { Env } from './env.ts';
-import { installationToken } from './github.ts';
+import { dispatchWorkflow, gh, installationToken } from './github.ts';
 import { HttpError, json } from './util.ts';
-import { listDispatchable } from './workflows.ts';
+import { listDispatchable, listWorkflows } from './workflows.ts';
 
 const MAX_INPUTS = 25;
 
@@ -42,6 +42,9 @@ export async function handleApi(req: Request, env: Env, url: URL): Promise<Respo
   if (path === '/me' && method === 'GET') return me(env, session, access);
   if (path === '/repos' && method === 'GET') return json({ repos: access.repos });
   if ((m = /^\/repos\/(\d+)\/workflows$/.exec(path)) && method === 'GET') return repoWorkflows(env, access, Number(m[1]));
+  if ((m = /^\/repos\/(\d+)\/actions$/.exec(path)) && method === 'GET') return repoActions(env, access, Number(m[1]), url.searchParams.has('refresh'));
+  if ((m = /^\/repos\/(\d+)\/workflows\/(\d+)\/dispatch$/.exec(path)) && method === 'POST')
+    return dispatchNow(req, env, access, Number(m[1]), Number(m[2]));
   if (path === '/schedules' && method === 'GET') return listSchedules(env, access, url);
   if (path === '/schedules' && method === 'POST') return createSchedule(req, env, session, access);
   if ((m = /^\/schedules\/(\d+)$/.exec(path))) {
@@ -100,6 +103,106 @@ async function repoWorkflows(env: Env, access: Access, repoId: number): Promise<
   const token = await installationToken(env, repo.installation_id);
   const workflows = await listDispatchable(env, token, repo.id, repo.owner, repo.name);
   return json({ repo, workflows });
+}
+
+// ---- overview: every workflow and recent run of a repo, live from GitHub ----
+
+interface GhRun {
+  id: number;
+  workflow_id: number;
+  name: string | null;
+  display_title: string;
+  event: string;
+  status: string | null;
+  conclusion: string | null;
+  head_branch: string | null;
+  html_url: string;
+  run_number: number;
+  run_attempt?: number;
+  created_at: string;
+  run_started_at?: string;
+  updated_at: string;
+  actor?: { login: string; avatar_url: string } | null;
+}
+
+function toRun(r: GhRun) {
+  return {
+    id: r.id,
+    workflow_id: r.workflow_id,
+    name: r.name,
+    title: r.display_title,
+    event: r.event,
+    status: r.status,
+    conclusion: r.conclusion,
+    branch: r.head_branch,
+    html_url: r.html_url,
+    number: r.run_number,
+    attempt: r.run_attempt ?? 1,
+    created_at: Date.parse(r.created_at),
+    started_at: r.run_started_at ? Date.parse(r.run_started_at) : null,
+    updated_at: Date.parse(r.updated_at),
+    actor: r.actor?.login ?? null,
+  };
+}
+
+/** Shown runs per repo; the latest 100 are read to find each workflow's last run. */
+const OVERVIEW_RUNS = 30;
+const OVERVIEW_CACHE_SECONDS = 30;
+
+async function repoActions(env: Env, access: Access, repoId: number, refresh: boolean): Promise<Response> {
+  const repo = findRepo(access, repoId);
+  // The answer is the same for everyone who can see the repo (access was
+  // checked above), so it's cached per repo for a few seconds.
+  const cacheKey = new Request(`${env.APP_URL}/__cache/repo-actions/${repo.id}`);
+  const cache = typeof caches === 'undefined' ? null : caches.default;
+  if (cache && !refresh) {
+    const hit = await cache.match(cacheKey);
+    if (hit) return withRepo(await hit.json(), repo);
+  }
+
+  const token = await installationToken(env, repo.installation_id);
+  const base = `/repos/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.name)}`;
+  const [workflows, runList] = await Promise.all([
+    listWorkflows(env, token, repo.id, repo.owner, repo.name),
+    gh<{ workflow_runs: GhRun[] }>(token, 'GET', `${base}/actions/runs?per_page=100`),
+  ]);
+  const runs = runList.workflow_runs.map(toRun);
+  const lastByWorkflow = new Map<number, ReturnType<typeof toRun>>();
+  for (const r of runs) if (!lastByWorkflow.has(r.workflow_id)) lastByWorkflow.set(r.workflow_id, r);
+
+  const data = {
+    workflows: workflows.map((w) => ({ ...w, last_run: lastByWorkflow.get(w.id) ?? null })),
+    runs: runs.slice(0, OVERVIEW_RUNS),
+    fetched_at: Date.now(),
+  };
+  if (cache) {
+    await cache.put(cacheKey, new Response(JSON.stringify(data), { headers: { 'cache-control': `max-age=${OVERVIEW_CACHE_SECONDS}` } }));
+  }
+  return withRepo(data, repo);
+}
+
+async function withRepo(data: Record<string, unknown>, repo: RepoAccess): Promise<Response> {
+  return json({ repo, ...data });
+}
+
+/** Run a workflow once, now, without a schedule. */
+async function dispatchNow(req: Request, env: Env, access: Access, repoId: number, workflowId: number): Promise<Response> {
+  const repo = findRepo(access, repoId);
+  requireWrite(repo);
+  const body = await readBody(req);
+  const inputs = validInputs(body.inputs);
+  const ref = validRef(body.ref, repo.default_branch);
+
+  const token = await installationToken(env, repo.installation_id);
+  const workflow = (await listDispatchable(env, token, repo.id, repo.owner, repo.name)).find((w) => w.id === workflowId);
+  if (!workflow) throw new HttpError(400, 'That workflow has no workflow_dispatch trigger on the default branch');
+  const missing = Object.entries(workflow.inputs).filter(([k, i]) => i.required && i.default === null && !(k in inputs));
+  if (missing.length) throw new HttpError(400, `Missing required input: ${missing.map(([k]) => k).join(', ')}`);
+
+  const r = await dispatchWorkflow(token, repo.owner, repo.name, workflow.id, ref, inputs);
+  if (r.error) throw new HttpError(502, `GitHub refused the dispatch (${r.status}): ${r.error}`);
+  if (typeof caches !== 'undefined') await caches.default.delete(new Request(`${env.APP_URL}/__cache/repo-actions/${repo.id}`));
+  return json({ ok: true, html_url: r.htmlUrl });
 }
 
 // ---- schedules ----

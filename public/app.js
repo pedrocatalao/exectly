@@ -1,12 +1,16 @@
 'use strict';
 
 // Exectly UI: plain DOM, no build step. Routes live in the hash:
-//   #/            all schedules        #/a/<login>  one organization
+//   #/            all schedules        #/a/<login>  one organization's schedules
 //   #/new         new schedule         #/s/<id>     one schedule
+//   #/workflows   every workflow       #/runs       every recent run
+// (?account=<login> narrows the last two to one organization)
 
 const app = document.getElementById('app');
-const state = { me: null, repos: null };
+// actions: repo id → { data, at }, the live workflows and runs from GitHub.
+const state = { me: null, repos: null, actions: new Map() };
 let renderSeq = 0;
+const ACTIONS_TTL_MS = 30_000;
 
 // ---------- helpers ----------
 
@@ -125,6 +129,8 @@ function route() {
   let m;
   const run = (p) => p.catch((e) => seq === renderSeq && e.message !== 'Signed out' && showError(e));
   if (path === '/new') return run(renderNew(seq, params));
+  if (path === '/workflows') return run(renderWorkflows(seq, params.get('account')));
+  if (path === '/runs') return run(renderRuns(seq, params.get('account'), params.get('status')));
   if ((m = /^\/s\/(\d+)$/.exec(path))) return run(renderSchedule(seq, Number(m[1])));
   if ((m = /^\/a\/([^/]+)$/.exec(path))) return run(renderDashboard(seq, decodeURIComponent(m[1])));
   return run(renderDashboard(seq, null));
@@ -138,8 +144,12 @@ function showError(e) {
 }
 
 async function boot() {
+  // GitHub sends people back here (the App's Setup URL) right after they
+  // install it or change its repos: ask GitHub again instead of using the cache.
+  const fromGitHub = /[?&](installation_id|setup_action)=/.test(location.search);
+  if (fromGitHub) history.replaceState(null, '', '/' + location.hash);
   try {
-    state.me = await api('/me');
+    state.me = await api(fromGitHub ? '/me?refresh=1' : '/me');
   } catch {
     state.me = null;
   }
@@ -147,9 +157,45 @@ async function boot() {
 }
 window.addEventListener('hashchange', route);
 
+// Coming back to this tab (e.g. from installing the App in another one):
+// if the accounts changed meanwhile, show them.
+let lastCheck = Date.now();
+document.addEventListener('visibilitychange', async () => {
+  if (document.visibilityState !== 'visible' || !state.me || Date.now() - lastCheck < 10_000) return;
+  lastCheck = Date.now();
+  try {
+    const me = await fetch('/api/me').then((r) => (r.ok ? r.json() : null));
+    if (!me) return;
+    const ids = (m) => m.accounts.map((a) => `${a.id}:${a.installation_id}`).join();
+    if (ids(me) !== ids(state.me)) {
+      state.me = me;
+      state.repos = null;
+      state.actions.clear();
+      toast('Your GitHub accounts changed, reloaded');
+      route();
+    }
+  } catch {
+    // best-effort
+  }
+});
+
 // ---------- layout ----------
 
-function shell(activeLogin, ...content) {
+const SECTIONS = [
+  ['schedules', 'Schedules', '◷'],
+  ['workflows', 'Workflows', '▶'],
+  ['runs', 'Runs', '≡'],
+];
+
+/** Link to a section, for all organizations (login null) or one. */
+function sectionHref(section, login) {
+  if (section === 'schedules') return login ? `#/a/${encodeURIComponent(login)}` : '#/';
+  return `#/${section}` + (login ? `?account=${encodeURIComponent(login)}` : '');
+}
+
+/** Page frame. `where` is { login, section }; a bare string or null means a schedules page. */
+function shell(where, ...content) {
+  const { login: activeLogin = null, section = 'schedules' } = where && typeof where === 'object' ? where : { login: where };
   const me = state.me;
   app.replaceChildren(
     h(
@@ -170,13 +216,16 @@ function shell(activeLogin, ...content) {
       { class: 'layout' },
       h(
         'nav',
-        { class: 'side', 'aria-label': 'Organizations' },
+        { class: 'side', 'aria-label': 'Navigation' },
+        SECTIONS.map(([key, label, icon]) =>
+          h('a', { href: sectionHref(key, activeLogin), class: section === key ? 'active' : '' }, h('span', { class: 'all-icon' }, icon), label),
+        ),
         h('div', { class: 'side-title' }, 'Organizations'),
-        h('a', { href: '#/', class: activeLogin === null ? 'active' : '' }, h('span', { class: 'all-icon' }, '✱'), 'All'),
+        h('a', { href: sectionHref(section, null), class: activeLogin === null ? 'current' : '' }, h('span', { class: 'all-icon' }, '✱'), 'All'),
         me.accounts.map((a) =>
           h(
             'a',
-            { href: `#/a/${encodeURIComponent(a.login)}`, class: activeLogin === a.login ? 'active' : '', title: a.type },
+            { href: sectionHref(section, a.login), class: activeLogin === a.login ? 'current' : '', title: a.type },
             avatar(a.avatar_url),
             a.login,
           ),
@@ -379,6 +428,289 @@ function runsTable(runs, withWorkflow) {
   );
 }
 
+// ---------- workflows & runs overview (live from GitHub) ----------
+
+/** A repo's workflows and recent runs, cached here for half a minute. */
+async function loadActions(repo, refresh = false) {
+  const hit = state.actions.get(repo.id);
+  if (!refresh && hit && Date.now() - hit.at < ACTIONS_TTL_MS) return hit.data;
+  const data = await api(`/repos/${repo.id}/actions` + (refresh ? '?refresh=1' : ''));
+  state.actions.set(repo.id, { data, at: Date.now() });
+  return data;
+}
+
+/** Run `fn` over `items`, at most `limit` at a time, calling `onEach` as each finishes. */
+async function eachLimited(items, limit, fn, onEach) {
+  let i = 0;
+  const worker = async () => {
+    while (i < items.length) {
+      const item = items[i++];
+      try {
+        onEach(item, await fn(item), null);
+      } catch (e) {
+        if (e.message === 'Signed out') throw e;
+        onEach(item, null, e);
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+}
+
+function reposFor(login) {
+  const acct = login ? state.me.accounts.find((a) => a.login === login) : null;
+  return { acct, repos: (state.repos || []).filter((r) => !acct || r.account_id === acct.id) };
+}
+
+function ghRunPill(r) {
+  if (!r) return pill('muted', 'never run');
+  let p;
+  if (r.conclusion === 'success') p = pill('good', 'success');
+  else if (['cancelled', 'skipped', 'neutral', 'stale'].includes(r.conclusion)) p = pill('muted', r.conclusion);
+  else if (r.conclusion) p = pill('bad', r.conclusion.replace(/_/g, ' '));
+  else if (r.status === 'in_progress') p = pill('warn', 'running');
+  else p = pill('info', (r.status || 'queued').replace(/_/g, ' '));
+  const a = h('a', { href: r.html_url, target: '_blank', rel: 'noopener', title: `${r.title} · #${r.number}` });
+  a.append(p);
+  return a;
+}
+
+const EVENT_LABELS = { workflow_dispatch: 'manual', pull_request: 'pull request', pull_request_target: 'PR target', repository_dispatch: 'API', workflow_call: 'reusable', workflow_run: 'after workflow' };
+const eventLabel = (e) => EVENT_LABELS[e] || e.replace(/_/g, ' ');
+
+function duration(r) {
+  if (!r.started_at || r.status !== 'completed') return '—';
+  const s = Math.max(0, Math.round((r.updated_at - r.started_at) / 1000));
+  return s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${(s / 3600).toFixed(1)}h`;
+}
+
+function workflowsHref(repo, w) {
+  return `https://github.com/${repo.owner}/${repo.name}/actions/workflows/${w.path.split('/').pop()}`;
+}
+
+async function renderWorkflows(seq, login) {
+  const where = { login, section: 'workflows' };
+  shell(where, h('div', { class: 'loading' }, 'Loading…'));
+  if (!state.me.accounts.length) return shell(where, onboarding());
+  await loadRepos();
+  const { acct, repos } = reposFor(login);
+  if (login && !acct) return void (location.hash = '#/workflows');
+  const { schedules } = await api('/schedules' + (acct ? `?account_id=${acct.id}` : ''));
+  if (seq !== renderSeq) return;
+  const scheduleFor = new Map(schedules.map((s) => [s.workflow_id, s]));
+
+  const list = h('div', { class: 'repo-list' });
+  const note = h('p', { class: 'muted small' });
+  let empty = 0;
+  const refresh = h('button', { class: 'btn', type: 'button', onclick: () => (state.actions.clear(), renderWorkflows(++renderSeq, login)) }, 'Refresh');
+  shell(
+    where,
+    h('div', { class: 'page-head' }, h('div', {}, h('h1', {}, acct ? `${acct.login} · Workflows` : 'Workflows'), h('div', { class: 'muted' }, 'Every workflow in the repositories Exectly can see, live from GitHub.')), refresh),
+    repos.length ? list : h('div', { class: 'card empty' }, h('p', { class: 'muted' }, 'No repositories here yet.'), h('a', { class: 'btn primary', href: state.me.install_url, target: '_blank', rel: 'noopener' }, 'Add repositories')),
+    note,
+  );
+
+  const cards = new Map(
+    repos.map((r) => {
+      const body = h('div', {}, h('div', { class: 'loading small' }, 'Loading…'));
+      const card = h(
+        'section',
+        { class: 'repo-card' },
+        h('div', { class: 'repo-head' }, h('a', { class: 'name', href: `https://github.com/${r.full_name}/actions`, target: '_blank', rel: 'noopener' }, r.full_name), r.private && pill('muted', 'private')),
+        body,
+      );
+      list.append(card);
+      return [r.id, { card, body }];
+    }),
+  );
+
+  await eachLimited(repos, 4, (r) => loadActions(r, false), (repo, data, err) => {
+    if (seq !== renderSeq) return;
+    const { card, body } = cards.get(repo.id);
+    if (err) return body.replaceChildren(h('div', { class: 'banner bad' }, err.message));
+    if (!data.workflows.length) {
+      card.remove();
+      empty++;
+      note.textContent = `${empty} ${empty === 1 ? 'repository has' : 'repositories have'} no workflows.`;
+      return;
+    }
+    body.replaceChildren(workflowsTable(repo, data.workflows, scheduleFor));
+  });
+}
+
+function workflowsTable(repo, workflows, scheduleFor) {
+  return h(
+    'div',
+    { class: 'table-wrap flat' },
+    h(
+      'table',
+      {},
+      h('thead', {}, h('tr', {}, h('th', {}, 'Workflow'), h('th', {}, 'Triggers'), h('th', {}, 'Last run'), h('th', {}, 'Exectly'), h('th', {}, ''))),
+      h(
+        'tbody',
+        {},
+        workflows.map((w) => {
+          const sched = scheduleFor.get(w.id);
+          const canRun = repo.can_write && w.dispatchable && w.state === 'active';
+          const ghCron = w.crons.length ? w.crons[0] : null;
+          const triggers = w.events.length
+            ? h('div', { class: 'chips tight' }, w.events.map((e) => h('span', { class: 'tag', title: e === 'schedule' && w.crons.length ? `GitHub cron (UTC): ${w.crons.join(', ')}` : e }, eventLabel(e))))
+            : h('span', { class: 'muted' }, '—');
+          let exectly;
+          if (sched) exectly = h('a', { href: `#/s/${sched.id}` }, pill(sched.enabled ? 'good' : 'muted', sched.enabled ? 'scheduled' : 'paused'), h('span', { class: 'sub' }, sched.description));
+          else if (!w.dispatchable) exectly = h('span', { class: 'muted small', title: 'Add workflow_dispatch: under on: in this workflow so it can be started from outside GitHub.' }, 'no workflow_dispatch');
+          else exectly = h('span', { class: 'muted' }, '—');
+          return h(
+            'tr',
+            {},
+            h('td', {}, h('a', { class: 'name', href: workflowsHref(repo, w), target: '_blank', rel: 'noopener' }, w.name), h('span', { class: 'sub' }, w.path.replace('.github/workflows/', '')), w.state !== 'active' && pill('muted', w.state.replace(/_/g, ' '))),
+            h('td', {}, triggers),
+            h('td', {}, ghRunPill(w.last_run), w.last_run && h('span', { class: 'sub' }, when(w.last_run.created_at), ` · ${eventLabel(w.last_run.event)}`)),
+            h('td', {}, exectly),
+            h(
+              'td',
+              { class: 'row-actions' },
+              canRun && h('button', { class: 'btn small', type: 'button', onclick: () => openRunDialog(repo, w) }, 'Run'),
+              canRun && !sched &&
+                h('a', {
+                  class: 'btn small',
+                  title: ghCron ? `Prefilled with this workflow's GitHub cron (${ghCron}, UTC)` : 'Run it on a schedule',
+                  href: `#/new?repo=${repo.id}&workflow=${w.id}` + (ghCron ? `&cron=${encodeURIComponent(ghCron)}&tz=UTC` : ''),
+                }, ghCron ? 'Move cron here' : 'Schedule'),
+            ),
+          );
+        }),
+      ),
+    ),
+  );
+}
+
+/** Ask for ref and inputs, then dispatch the workflow once. */
+function openRunDialog(repo, w) {
+  const refInput = h('input', { type: 'text', placeholder: repo.default_branch, spellcheck: 'false' });
+  const inputsBox = h('div');
+  const entries = Object.entries(w.inputs || {});
+  if (entries.length) inputsBox.append(h('fieldset', {}, h('legend', {}, 'Inputs'), entries.map(([name, spec]) => inputField(name, spec))));
+  const errorBox = h('span', { class: 'form-error', role: 'alert' });
+  const submit = h('button', { class: 'btn primary', type: 'submit' }, 'Run workflow');
+  const dialog = h(
+    'dialog',
+    { class: 'dialog' },
+    h(
+      'form',
+      {
+        onsubmit: async (ev) => {
+          ev.preventDefault();
+          submit.disabled = true;
+          errorBox.textContent = '';
+          try {
+            const r = await api(`/repos/${repo.id}/workflows/${w.id}/dispatch`, { method: 'POST', body: { ref: refInput.value.trim(), inputs: collectInputs(inputsBox) } });
+            dialog.close();
+            toast(`Started ${w.name}`);
+            if (r.html_url) window.open(r.html_url, '_blank', 'noopener');
+            state.actions.delete(repo.id);
+            setTimeout(route, 2500);
+          } catch (e) {
+            errorBox.textContent = e.message;
+            submit.disabled = false;
+          }
+        },
+      },
+      h('h2', {}, `Run ${w.name}`),
+      h('p', { class: 'muted' }, `${repo.full_name} · ${w.path.replace('.github/workflows/', '')}`),
+      h('label', { class: 'field' }, h('span', {}, 'Branch or tag'), refInput, h('small', {}, 'Empty means the default branch.')),
+      inputsBox,
+      h('div', { class: 'form-foot' }, errorBox, h('button', { class: 'btn ghost', type: 'button', onclick: () => dialog.close() }, 'Cancel'), submit),
+    ),
+  );
+  dialog.addEventListener('close', () => dialog.remove());
+  document.body.append(dialog);
+  dialog.showModal();
+}
+
+const RUN_FILTERS = [
+  ['all', 'All'],
+  ['failed', 'Failed'],
+  ['running', 'Running'],
+  ['success', 'Succeeded'],
+];
+function runMatches(r, status) {
+  if (status === 'failed') return Boolean(r.conclusion) && !['success', 'cancelled', 'skipped', 'neutral'].includes(r.conclusion);
+  if (status === 'running') return r.status !== 'completed';
+  if (status === 'success') return r.conclusion === 'success';
+  return true;
+}
+
+async function renderRuns(seq, login, status) {
+  status = status || 'all';
+  const where = { login, section: 'runs' };
+  shell(where, h('div', { class: 'loading' }, 'Loading…'));
+  if (!state.me.accounts.length) return shell(where, onboarding());
+  await loadRepos();
+  const { acct, repos } = reposFor(login);
+  if (login && !acct) return void (location.hash = '#/runs');
+  if (seq !== renderSeq) return;
+
+  const tableBox = h('div', {}, h('div', { class: 'loading' }, 'Loading runs…'));
+  const progress = h('span', { class: 'muted small' });
+  const filterHref = (s) => `#/runs?` + new URLSearchParams({ ...(login ? { account: login } : {}), ...(s !== 'all' ? { status: s } : {}) });
+  const refresh = h('button', { class: 'btn', type: 'button', onclick: () => (state.actions.clear(), renderRuns(++renderSeq, login, status)) }, 'Refresh');
+  shell(
+    where,
+    h('div', { class: 'page-head' }, h('div', {}, h('h1', {}, acct ? `${acct.login} · Runs` : 'Runs'), h('div', { class: 'muted' }, 'Recent runs of every workflow, whatever started them.')), refresh),
+    h('div', { class: 'chips filters' }, RUN_FILTERS.map(([k, label]) => h('a', { class: `chip${k === status ? ' on' : ''}`, href: filterHref(k) }, label)), progress),
+    tableBox,
+  );
+  if (!repos.length) return tableBox.replaceChildren(h('p', { class: 'muted' }, 'No repositories here yet.'));
+
+  const all = [];
+  const errors = [];
+  let done = 0;
+  const draw = () => {
+    const rows = all.filter((x) => runMatches(x.run, status)).sort((a, b) => b.run.created_at - a.run.created_at).slice(0, 100);
+    tableBox.replaceChildren(
+      errors.length ? h('div', { class: 'banner warn' }, `Could not read ${errors.length} ${errors.length === 1 ? 'repository' : 'repositories'}: ${errors[0]}`) : '',
+      rows.length ? ghRunsTable(rows) : h('p', { class: 'muted' }, done < repos.length ? 'Loading runs…' : 'No runs match.'),
+    );
+  };
+  await eachLimited(repos, 4, (r) => loadActions(r, false), (repo, data, err) => {
+    if (seq !== renderSeq) return;
+    done++;
+    progress.textContent = done < repos.length ? `${done} of ${repos.length} repositories` : '';
+    if (err) errors.push(`${repo.full_name}: ${err.message}`);
+    else for (const run of data.runs) all.push({ repo, run });
+    draw();
+  });
+}
+
+function ghRunsTable(rows) {
+  return h(
+    'div',
+    { class: 'table-wrap' },
+    h(
+      'table',
+      {},
+      h('thead', {}, h('tr', {}, h('th', {}, 'Result'), h('th', {}, 'Workflow'), h('th', {}, 'Trigger'), h('th', {}, 'Branch'), h('th', {}, 'Started'), h('th', {}, 'Took'), h('th', {}, 'By'))),
+      h(
+        'tbody',
+        {},
+        rows.map(({ repo, run: r }) =>
+          h(
+            'tr',
+            {},
+            h('td', {}, ghRunPill(r)),
+            h('td', {}, h('a', { class: 'name', href: r.html_url, target: '_blank', rel: 'noopener' }, r.name || r.title), h('span', { class: 'sub' }, `${repo.full_name} · #${r.number}`)),
+            h('td', { class: 'muted' }, eventLabel(r.event)),
+            h('td', {}, r.branch ? h('code', {}, r.branch) : '—'),
+            h('td', { class: 'num' }, when(r.started_at || r.created_at)),
+            h('td', { class: 'num' }, duration(r)),
+            h('td', { class: 'muted' }, r.actor || '—'),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
 // ---------- new / edit ----------
 
 async function loadRepos() {
@@ -390,15 +722,25 @@ async function renderNew(seq, params) {
   shell(params.get('account'), h('div', { class: 'loading' }, 'Loading…'));
   await loadRepos();
   if (seq !== renderSeq) return;
+  // Coming from the workflows page: repo, workflow and maybe GitHub's cron are known.
+  const prefill = {
+    repoId: Number(params.get('repo')) || null,
+    workflowId: Number(params.get('workflow')) || null,
+    cron: params.get('cron'),
+    timezone: params.get('tz'),
+  };
+  const repo = prefill.repoId ? state.repos.find((r) => r.id === prefill.repoId) : null;
+  const account = repo ? state.me.accounts.find((a) => a.id === repo.account_id)?.login : params.get('account');
   shell(
-    params.get('account'),
+    account,
     h('div', { class: 'page-head' }, h('div', {}, h('div', { class: 'crumbs' }, h('a', { href: '#/' }, 'Schedules')), h('h1', {}, 'New schedule'))),
-    h('div', { class: 'card' }, scheduleForm({ account: params.get('account') })),
+    prefill.cron && h('div', { class: 'banner info' }, 'Prefilled with the cron from this workflow’s ', h('code', {}, 'on: schedule'), ' (GitHub runs it in UTC). Once this works, remove that trigger so it doesn’t run twice.'),
+    h('div', { class: 'card' }, scheduleForm({ account, prefill })),
   );
 }
 
 /** The create/edit form. With `schedule`, repo and workflow are fixed. */
-function scheduleForm({ schedule, account } = {}) {
+function scheduleForm({ schedule, account, prefill = {} } = {}) {
   const editing = Boolean(schedule);
   const errorBox = h('span', { class: 'form-error', role: 'alert' });
   const inputsBox = h('div');
@@ -421,7 +763,7 @@ function scheduleForm({ schedule, account } = {}) {
     const list = writable.filter((r) => r.account_id === Number(accountSel.value));
     repoSel.replaceChildren(
       h('option', { value: '' }, list.length ? 'Choose a repository' : 'No repositories you can push to'),
-      list.map((r) => h('option', { value: r.id }, r.name)),
+      ...list.map((r) => h('option', { value: r.id }, r.name)),
     );
     wfSel.replaceChildren();
     wfSel.disabled = true;
@@ -438,7 +780,7 @@ function scheduleForm({ schedule, account } = {}) {
       refInput.placeholder = data.repo.default_branch;
       wfSel.replaceChildren(
         h('option', { value: '' }, workflows.length ? 'Choose a workflow' : 'No workflow with workflow_dispatch'),
-        workflows.map((w) => h('option', { value: w.id, selected: w.id === selectId }, `${w.name} — ${w.path.replace('.github/workflows/', '')}`)),
+        ...workflows.map((w) => h('option', { value: w.id, selected: w.id === selectId }, `${w.name} — ${w.path.replace('.github/workflows/', '')}`)),
       );
       wfSel.disabled = !workflows.length;
       wfHint.textContent = workflows.length
@@ -474,8 +816,8 @@ function scheduleForm({ schedule, account } = {}) {
   wfSel.addEventListener('change', () => renderInputs());
 
   // --- cron ---
-  const cronInput = h('input', { type: 'text', class: 'mono', value: schedule?.cron ?? '0 * * * *', required: true, spellcheck: 'false', autocomplete: 'off' });
-  const tzSel = h('select', {}, timeZones().map((z) => h('option', { value: z, selected: z === (schedule?.timezone ?? localZone) }, z)));
+  const cronInput = h('input', { type: 'text', class: 'mono', value: schedule?.cron ?? prefill.cron ?? '0 * * * *', required: true, spellcheck: 'false', autocomplete: 'off' });
+  const tzSel = h('select', {}, timeZones().map((z) => h('option', { value: z, selected: z === (schedule?.timezone ?? prefill.timezone ?? localZone) }, z)));
   const preview = h('div', { class: 'preview', 'aria-live': 'polite' });
   const presets = [
     ['Every 5 min', '*/5 * * * *'],
@@ -571,7 +913,13 @@ function scheduleForm({ schedule, account } = {}) {
   if (editing) loadWorkflows(schedule.repo_id, schedule.workflow_id, schedule.inputs).then((loaded) => {
     if (loaded && !currentWorkflow()) inputsBox.replaceChildren(h('div', { class: 'banner warn' }, 'This workflow no longer has a workflow_dispatch trigger on the default branch, so dispatches will fail.'));
   });
-  else fillRepos();
+  else {
+    fillRepos();
+    if (prefill.repoId && writable.some((r) => r.id === prefill.repoId)) {
+      repoSel.value = String(prefill.repoId);
+      loadWorkflows(prefill.repoId, prefill.workflowId);
+    }
+  }
   return form;
 }
 

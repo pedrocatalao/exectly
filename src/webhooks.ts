@@ -36,15 +36,29 @@ export async function handleWebhook(req: Request, env: Env): Promise<Response> {
   switch (event) {
     case 'installation':
       await onInstallation(env, payload as InstallationEvent, now);
+      await expireAccess(env);
+      break;
+    case 'installation_repositories':
+      // Repos were added to or removed from an installation.
+      await expireAccess(env);
       break;
     case 'workflow_run':
       await onWorkflowRun(env, payload as WorkflowRunEvent);
       break;
     default:
-      // ping, installation_repositories, …: nothing to do.
+      // ping, …: nothing to do.
       break;
   }
   return json({ ok: true });
+}
+
+/**
+ * Who-can-see-what is cached on each session for a few minutes. When an
+ * installation changes, drop that cache so the next page load asks GitHub
+ * again and the new account or repos show up right away.
+ */
+async function expireAccess(env: Env): Promise<void> {
+  await env.DB.prepare(`UPDATE sessions SET access_checked_at = NULL WHERE access_checked_at IS NOT NULL`).run();
 }
 
 async function onInstallation(env: Env, e: InstallationEvent, now: number): Promise<void> {

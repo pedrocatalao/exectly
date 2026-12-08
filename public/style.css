@@ -210,3 +210,30 @@ legend { font-weight: 600; font-size: 0.9rem; padding: 0 0.3rem; }
 #toasts { position: fixed; bottom: 1rem; left: 50%; transform: translateX(-50%); display: grid; gap: 0.5rem; z-index: 20; width: min(560px, calc(100% - 2rem)); }
 .toast { background: var(--text); color: var(--bg); padding: 0.65rem 1rem; border-radius: 8px; box-shadow: 0 6px 24px rgb(0 0 0 / 0.2); font-weight: 500; }
 .toast.bad { background: var(--bad); color: #fff; }
+
+/* ---- navigation: sections, then organizations ---- */
+.side a.current { background: var(--surface-2); font-weight: 650; }
+.side .side-title { margin-top: 1rem; }
+
+/* ---- workflows & runs overview ---- */
+.small { font-size: 0.85rem; }
+.banner.info { background: var(--info-soft); color: var(--info); }
+.repo-list { display: flex; flex-direction: column; gap: 1rem; }
+.repo-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); overflow: hidden; }
+.repo-head { display: flex; align-items: center; gap: 0.5rem; padding: 0.7rem 0.9rem; border-bottom: 1px solid var(--border); }
+.repo-head a.name { font-weight: 650; color: var(--text); }
+.repo-card .loading, .repo-card .banner { margin: 0.9rem; }
+.table-wrap.flat { border: 0; border-radius: 0; box-shadow: none; }
+.table-wrap.flat tr:last-child td { border-bottom: 0; }
+.chips.tight { margin: 0; gap: 0.25rem; }
+.tag { display: inline-block; padding: 0.05rem 0.45rem; border-radius: 5px; font-size: 0.78rem; background: var(--surface-2); border: 1px solid var(--border); color: var(--muted); white-space: nowrap; }
+td.row-actions { white-space: nowrap; text-align: right; }
+td.row-actions .btn + .btn { margin-left: 0.35rem; }
+.chips.filters { align-items: center; margin: 0 0 1rem; }
+.chip.on { background: var(--accent-soft); border-color: var(--accent); }
+a.chip { text-decoration: none; }
+
+/* ---- run dialog ---- */
+.dialog { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: var(--text); padding: 1.25rem; width: min(520px, calc(100vw - 2rem)); box-shadow: 0 10px 40px rgb(0 0 0 / 0.25); }
+.dialog::backdrop { background: rgb(0 0 0 / 0.45); }
+.dialog h2 { margin: 0 0 0.25rem; }

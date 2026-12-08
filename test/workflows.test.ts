@@ -40,3 +40,12 @@ jobs: {}
 test('invalid YAML is not dispatchable', () => {
   assert.equal(dispatchInfo('on: [unclosed').dispatchable, false);
 });
+
+test('reads triggers and GitHub schedule crons', () => {
+  const info = dispatchInfo('on:\n  push:\n    branches: [main]\n  schedule:\n    - cron: "0 9 * * 1-5"\n    - cron: "30 2 * * *"\njobs: {}');
+  assert.deepEqual(info.events, ['push', 'schedule']);
+  assert.deepEqual(info.crons, ['0 9 * * 1-5', '30 2 * * *']);
+  assert.equal(info.dispatchable, false);
+  assert.deepEqual(dispatchInfo('on: [push, workflow_dispatch]\njobs: {}').events, ['push', 'workflow_dispatch']);
+  assert.deepEqual(dispatchInfo('on: pull_request\njobs: {}').events, ['pull_request']);
+});

@@ -23,6 +23,7 @@ Browser ── UI + JSON API ──► Worker ── GitHub (what can this user 
   - People who leave the org on GitHub lose access here too.
 - **Sign-in uses the App's user authorization.** The user token is kept encrypted (AES-GCM) in the session row. It is only used to ask GitHub what you can access; dispatches never use it.
 - **Run results:** each dispatch records how late it was. When the run finishes, the `workflow_run` webhook adds success or failure, duration and a link.
+- **Every workflow, every run:** the Workflows page lists all workflows in the installed repos with their triggers and last run, live from GitHub (cached 30 seconds per repo). You can run any `workflow_dispatch` workflow once from there, or turn its GitHub `on: schedule` into an Exectly schedule. The Runs page shows recent runs across all repos, whatever started them.
 - **Time zones:** schedules run in the IANA time zone you pick. If a run falls in the hour skipped by a daylight-saving change, it moves forward to the next valid time. If it falls in the repeated hour, it runs once.
 - **Missed ticks aren't replayed.** If the Worker was down, a late schedule runs once, then continues normally.
 - **Schedules belong to the org, not to a person.** Each one is attached to the GitHub account's permanent id and the repo; who created it is only recorded. People can leave and the App can be reinstalled (which gives it a new installation id), and the schedules stay put.
@@ -138,6 +139,8 @@ Changing `SESSION_SECRET` signs everyone out.
 ```bash
 npm run deploy
 ```
+
+When you update Exectly later and a new file appeared in `migrations/`, run `npm run db:migrate:remote` before deploying.
 
 ### 6. Install the App and schedule something
 
