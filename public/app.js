@@ -10,6 +10,7 @@ const app = document.getElementById('app');
 // actions: repo id → { data, at }, the live workflows and runs from GitHub.
 const state = { me: null, repos: null, actions: new Map() };
 let renderSeq = 0;
+let quietSeq = 0; // the render that replaces the page only once its data is in
 const ACTIONS_TTL_MS = 30_000;
 
 // ---------- helpers ----------
@@ -117,7 +118,7 @@ const localZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
 
 // ---------- routing ----------
 
-function route() {
+function route(opts) {
   const [path, query] = (location.hash.slice(1) || '/').split('?');
   const params = new URLSearchParams(query || '');
   if (params.get('error')) {
@@ -126,6 +127,8 @@ function route() {
   }
   if (!state.me) return renderSignedOut();
   const seq = ++renderSeq;
+  // A quiet redraw keeps the page as it is until the new one has its data.
+  quietSeq = opts?.quiet ? seq : 0;
   let m;
   const run = (p) => p.catch((e) => seq === renderSeq && e.message !== 'Signed out' && showError(e));
   if (path === '/new') return run(renderNew(seq, params));
@@ -156,38 +159,58 @@ async function boot() {
   route();
   connectLive();
 }
-window.addEventListener('hashchange', route);
+window.addEventListener('hashchange', () => route());
 
-// Coming back to this tab (e.g. from installing the App in another one):
-// if the accounts changed meanwhile, show them.
+// Access is asked again every minute while the page is visible, and when the
+// tab comes back after a minute or more (e.g. from installing the App in
+// another tab). Whatever changed is loaded first and then drawn over the page
+// in place, with no loading state; forms and open dialogs are left alone.
+const ACCESS_CHECK_MS = 60_000;
 let lastCheck = Date.now();
-document.addEventListener('visibilitychange', async () => {
-  if (document.visibilityState !== 'visible' || !state.me) return;
-  // Back from accepting permissions on GitHub: ask GitHub again right away.
-  const recheck = state.recheckAccess;
-  if (!recheck && Date.now() - lastCheck < 10_000) return;
+let checking = false;
+
+async function checkAccess() {
+  if (checking || !state.me || document.visibilityState !== 'visible') return;
+  checking = true;
   lastCheck = Date.now();
   state.recheckAccess = false;
   try {
-    const me = await fetch('/api/me' + (recheck ? '?refresh=1' : '')).then((r) => (r.ok ? r.json() : null));
-    if (!me) return;
+    const me = await fetch('/api/me?refresh=1').then((r) => (r.ok ? r.json() : null));
+    if (!me || !state.me) return;
     const ids = (m) => m.accounts.map((a) => `${a.id}:${a.installation_id}`).join();
     const perms = (m) => m.accounts.map((a) => (a.missing_permissions || []).join('+')).join();
-    if (ids(me) !== ids(state.me)) {
-      state.me = me;
-      state.repos = null;
-      state.actions.clear();
-      reconnectLive();
-      toast('Your GitHub accounts changed, reloaded');
-      route();
-    } else if (perms(me) !== perms(state.me)) {
-      state.me = me;
-      toast(me.accounts.some((a) => a.missing_permissions?.length) ? 'Permissions updated' : 'Exectly can change workflow files now');
-      route();
-    }
+    const accountsChanged = ids(me) !== ids(state.me);
+    const reposChanged = me.repos_key !== state.me.repos_key;
+    const permsChanged = perms(me) !== perms(state.me);
+    if (!accountsChanged && !reposChanged && !permsChanged) return;
+
+    const repos = accountsChanged || reposChanged ? (await api('/repos')).repos : state.repos;
+    if (!state.me) return;
+    state.me = me;
+    state.repos = repos;
+    if (accountsChanged || reposChanged) reconnectLive();
+    if (accountsChanged) toast('Your GitHub accounts changed');
+    else if (permsChanged) toast(me.accounts.some((a) => a.missing_permissions?.length) ? 'Permissions updated' : 'Exectly can change workflow files now');
+    redrawQuietly();
   } catch {
-    // best-effort
+    // best-effort: try again next time
+  } finally {
+    checking = false;
   }
+}
+
+/** Draws the current page again without blanking it; skipped while someone is typing in a form or a dialog. */
+function redrawQuietly() {
+  const path = (location.hash.slice(1) || '/').split('?')[0];
+  if (path === '/new' || /^\/s\//.test(path) || document.querySelector('dialog[open]')) return;
+  route({ quiet: true });
+}
+
+setInterval(checkAccess, ACCESS_CHECK_MS);
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible' || !state.me) return;
+  // Back from accepting permissions on GitHub: ask right away.
+  if (state.recheckAccess || Date.now() - lastCheck >= ACCESS_CHECK_MS) checkAccess();
 });
 
 // ---------- layout ----------
@@ -207,7 +230,10 @@ function sectionHref(section, login) {
 /** Page frame. `where` is { login, section }; a bare string or null means a schedules page. */
 function shell(where, ...content) {
   const { login: activeLogin = null, section = 'schedules' } = where && typeof where === 'object' ? where : { login: where };
+  const quiet = quietSeq === renderSeq && app.querySelector('main');
+  if (quiet && content.length === 1 && content[0]?.classList?.contains('loading')) return;
   const me = state.me;
+  const scrollY = window.scrollY;
   app.replaceChildren(
     h(
       'header',
@@ -246,6 +272,7 @@ function shell(where, ...content) {
       h('main', {}, permissionBanners(activeLogin), content),
     ),
   );
+  if (quiet) window.scrollTo(0, scrollY);
 }
 
 // ---------- signed out ----------

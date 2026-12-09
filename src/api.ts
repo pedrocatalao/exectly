@@ -1,6 +1,6 @@
 // JSON API for the UI. Everything except the cron preview needs a session.
 
-import { type Access, type RepoAccess, findRepo, getAccess, requireWrite } from './access.ts';
+import { type Access, type RepoAccess, findRepo, getAccess, reposKey, requireWrite } from './access.ts';
 import { type Session, getSession } from './auth.ts';
 import { CronError, describeCron, isValidTimeZone, nextRun, nextRuns, parseCron } from './cron.ts';
 import { type Dispatchable, dispatchSchedule, recordRuns } from './dispatcher.ts';
@@ -100,6 +100,7 @@ function me(env: Env, session: Session, access: Access): Response {
   return json({
     user: session.user,
     accounts: access.accounts,
+    repos_key: reposKey(access),
     install_url: `https://github.com/apps/${env.GITHUB_APP_SLUG}/installations/new`,
     // GitHub's webhooks only reach a public URL; locally the page polls instead.
     push: env.APP_URL.startsWith('https://'),

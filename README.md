@@ -18,7 +18,7 @@ Browser ── UI + JSON API ──► Worker ── GitHub (what can this user 
 ```
 
 - **A GitHub App** with Actions, Contents, Workflows and Pull requests read & write, installed on the accounts and repos you pick. The Worker signs a JWT with the App's private key and swaps it for a short-lived installation token for each dispatch. Nobody pastes a token anywhere.
-- **Organizations are GitHub's.** An organization in Exectly is the GitHub account (org or user) the App is installed on, under the same name. Access is checked against GitHub when you sign in and every 5 minutes after:
+- **Organizations are GitHub's.** An organization in Exectly is the GitHub account (org or user) the App is installed on, under the same name. Access is checked against GitHub when you sign in, and every minute while an Exectly page is open; changes show up on the page without a reload:
   - If you can read a repo on GitHub, you see its schedules and runs.
   - If you can push to it, you can create, edit, pause or delete them.
   - People who leave the org on GitHub lose access here too.

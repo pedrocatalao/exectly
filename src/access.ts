@@ -1,7 +1,7 @@
 // Who can see what is GitHub's call. An "organization" in Exectly is the
 // GitHub account the App is installed on; you see its schedules for every repo
 // you can read there, and edit them where you can push. The answer is cached
-// on the session for a few minutes.
+// on the session for a minute; open pages ask again every minute.
 
 import type { Session } from './auth.ts';
 import type { Env } from './env.ts';
@@ -9,9 +9,23 @@ import { resumeAccount } from './dispatcher.ts';
 import { type AppInfo, appInfo, ghPaged } from './github.ts';
 import { HttpError } from './util.ts';
 
-const ACCESS_TTL_MS = 5 * 60_000;
+const ACCESS_TTL_MS = 60_000;
 /** Bumped when Access gains fields, so sessions cached before re-ask GitHub. */
 const ACCESS_VERSION = 3;
+
+/**
+ * Short fingerprint of which repos this person sees and where they can push,
+ * so an open page can tell its list is out of date without downloading it.
+ */
+export function reposKey(access: Access): string {
+  const text = access.repos
+    .map((r) => `${r.id}${r.can_write ? 'w' : 'r'}`)
+    .sort()
+    .join(',');
+  let hash = 0x811c9dc5; // FNV-1a
+  for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 0x01000193);
+  return `${access.repos.length}-${(hash >>> 0).toString(36)}`;
+}
 
 /** What changing workflow files needs, on top of reading them. */
 export const EDIT_PERMISSIONS = ['contents', 'workflows', 'pull_requests'] as const;
