@@ -6,6 +6,8 @@ import { GitHubError } from './github.ts';
 import { HttpError, json } from './util.ts';
 import { handleWebhook } from './webhooks.ts';
 
+export { LiveHub } from './live.ts';
+
 export default {
   async fetch(req, env, _ctx): Promise<Response> {
     const url = new URL(req.url);

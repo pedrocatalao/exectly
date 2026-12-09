@@ -232,8 +232,26 @@ td.row-actions .btn + .btn { margin-left: 0.35rem; }
 .chips.filters { align-items: center; margin: 0 0 1rem; }
 .chip.on { background: var(--accent-soft); border-color: var(--accent); }
 a.chip { text-decoration: none; }
+.chip.toggle { display: inline-flex; align-items: center; gap: 0.4rem; color: var(--muted); }
+.chip.toggle::before { content: ''; width: 0.55rem; height: 0.55rem; border-radius: 50%; border: 1.5px solid currentColor; box-sizing: border-box; }
+.chip.toggle.on { color: var(--text); }
+.chip.toggle.on::before { background: var(--accent); border-color: var(--accent); }
+.chip .count { font-size: 0.75rem; opacity: 0.8; }
+.chip-sep { width: 1px; align-self: stretch; background: var(--border); margin: 0 0.2rem; }
 
 /* ---- run dialog ---- */
 .dialog { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: var(--text); padding: 1.25rem; width: min(520px, calc(100vw - 2rem)); box-shadow: 0 10px 40px rgb(0 0 0 / 0.25); }
 .dialog::backdrop { background: rgb(0 0 0 / 0.45); }
+.dialog.wide { width: min(760px, calc(100vw - 2rem)); }
+.diff { margin: 0.75rem 0; padding: 0.5rem 0; max-height: 45vh; overflow: auto; background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; font: 0.8rem/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; }
+.diff span { display: block; padding: 0 0.75rem; white-space: pre; }
+.diff .add { background: var(--good-soft); color: var(--good); }
+.diff .del { background: var(--bad-soft); color: var(--bad); }
+.diff .gap { color: var(--muted); }
+fieldset.modes { border: 0; padding: 0; margin: 0 0 0.5rem; display: grid; gap: 0.35rem; }
+fieldset.modes legend { font-weight: 600; margin-bottom: 0.35rem; }
+.warn-text { color: var(--warn); }
+.banner.perm { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.6rem 1rem; margin-bottom: 1rem; }
+.banner.perm > div { flex: 1 1 18rem; }
+.banner.perm .btn { flex: none; }
 .dialog h2 { margin: 0 0 0.25rem; }

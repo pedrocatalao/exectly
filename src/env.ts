@@ -1,6 +1,10 @@
+import type { LiveHub } from './live.ts';
+
 export interface Env {
   DB: D1Database;
   ASSETS: Fetcher;
+  /** One LiveHub per GitHub account: pushes run changes to open tabs. */
+  LIVE: DurableObjectNamespace<LiveHub>;
 
   /** Public origin of this Worker, e.g. https://exectly.example.workers.dev */
   APP_URL: string;

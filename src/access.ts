@@ -6,10 +6,15 @@
 import type { Session } from './auth.ts';
 import type { Env } from './env.ts';
 import { resumeAccount } from './dispatcher.ts';
-import { ghPaged } from './github.ts';
+import { type AppInfo, appInfo, ghPaged } from './github.ts';
 import { HttpError } from './util.ts';
 
 const ACCESS_TTL_MS = 5 * 60_000;
+/** Bumped when Access gains fields, so sessions cached before re-ask GitHub. */
+const ACCESS_VERSION = 3;
+
+/** What changing workflow files needs, on top of reading them. */
+export const EDIT_PERMISSIONS = ['contents', 'workflows', 'pull_requests'] as const;
 
 export interface Account {
   /** GitHub's permanent account id: what schedules are attached to. */
@@ -19,6 +24,13 @@ export interface Account {
   login: string;
   type: string;
   avatar_url: string | null;
+  /** Permissions this installation lacks for changing workflow files. */
+  missing_permissions: string[];
+  /**
+   * Where to fix that: "accept" when the App already asks for them and the
+   * installation just has to accept, "app" when the App's owner must ask first.
+   */
+  fix: { kind: 'accept' | 'app'; url: string } | null;
 }
 
 export interface RepoAccess {
@@ -29,17 +41,22 @@ export interface RepoAccess {
   name: string;
   full_name: string;
   private: boolean;
+  fork: boolean;
+  archived: boolean;
   default_branch: string;
   can_write: boolean;
 }
 
 export interface Access {
+  v?: number;
   accounts: Account[];
   repos: RepoAccess[];
 }
 
 interface GhInstallation {
   id: number;
+  html_url: string;
+  permissions: Record<string, string>;
   suspended_at: string | null;
   account: { id: number; login: string; type: string; avatar_url: string };
 }
@@ -49,6 +66,8 @@ interface GhRepo {
   name: string;
   full_name: string;
   private: boolean;
+  fork: boolean;
+  archived: boolean;
   default_branch: string;
   owner: { login: string };
   permissions?: { admin?: boolean; maintain?: boolean; push?: boolean; pull?: boolean };
@@ -57,23 +76,27 @@ interface GhRepo {
 export async function getAccess(env: Env, session: Session, force = false): Promise<Access> {
   const now = Date.now();
   if (!force && session.accessJson && session.accessCheckedAt && now - session.accessCheckedAt < ACCESS_TTL_MS) {
-    return JSON.parse(session.accessJson) as Access;
+    const cached = JSON.parse(session.accessJson) as Access;
+    if (cached.v === ACCESS_VERSION) return cached;
   }
 
   const installations = (await ghPaged<GhInstallation>(session.accessToken, '/user/installations', 'installations', 5)).filter(
     (i) => !i.suspended_at,
   );
-  const repoLists = await Promise.all(
-    installations.map((i) => ghPaged<GhRepo>(session.accessToken, `/user/installations/${i.id}/repositories`, 'repositories', 5)),
-  );
+  const [app, ...repoLists] = await Promise.all([
+    appInfo(env).catch(() => null),
+    ...installations.map((i) => ghPaged<GhRepo>(session.accessToken, `/user/installations/${i.id}/repositories`, 'repositories', 5)),
+  ]);
 
   const access: Access = {
+    v: ACCESS_VERSION,
     accounts: installations.map((i) => ({
       id: i.account.id,
       installation_id: i.id,
       login: i.account.login,
       type: i.account.type,
       avatar_url: i.account.avatar_url,
+      ...editPermissions(i, app),
     })),
     repos: installations.flatMap((inst, n) =>
       repoLists[n]
@@ -86,6 +109,8 @@ export async function getAccess(env: Env, session: Session, force = false): Prom
           name: r.name,
           full_name: r.full_name,
           private: r.private,
+          fork: Boolean(r.fork),
+          archived: Boolean(r.archived),
           default_branch: r.default_branch,
           can_write: Boolean(r.permissions?.push || r.permissions?.maintain || r.permissions?.admin),
         })),
@@ -116,6 +141,16 @@ export async function getAccess(env: Env, session: Session, force = false): Prom
   session.accessJson = JSON.stringify(access);
   session.accessCheckedAt = now;
   return access;
+}
+
+function editPermissions(i: GhInstallation, app: AppInfo | null): Pick<Account, 'missing_permissions' | 'fix'> {
+  const missing = EDIT_PERMISSIONS.filter((p) => i.permissions?.[p] !== 'write');
+  if (!missing.length) return { missing_permissions: [], fix: null };
+  const appAsks = !app || missing.every((p) => app.permissions[p] === 'write');
+  return {
+    missing_permissions: missing,
+    fix: appAsks ? { kind: 'accept', url: i.html_url } : { kind: 'app', url: app.settingsUrl },
+  };
 }
 
 export function findRepo(access: Access, repoId: number): RepoAccess {

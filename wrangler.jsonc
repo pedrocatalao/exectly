@@ -36,6 +36,19 @@
 		"GITHUB_CLIENT_ID": "Iv23liYsnTV2SL7AVzQn"
 	},
 	// Serve the Worker on the domain (Cloudflare creates the DNS record).
+	// Live run updates for open tabs (SQLite-backed, so it runs on the free plan).
+	"durable_objects": {
+		"bindings": [{ "name": "LIVE", "class_name": "LiveHub" }]
+	},
+	"migrations": [{ "tag": "v1", "new_sqlite_classes": ["LiveHub"] }],
+	// Local dev: without this, wrangler dev rewrites the Origin header to the
+	// route's host (exectly.dev), and the API's same-origin check refuses
+	// every POST, PATCH and DELETE made from http://localhost:8787.
+	"dev": {
+		"port": 8787,
+		"host": "localhost:8787",
+		"upstream_protocol": "http"
+	},
 	"routes": [
 		{
 			"pattern": "exectly.dev",

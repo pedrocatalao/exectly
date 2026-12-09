@@ -13,17 +13,20 @@ Cloudflare cron (* * * * *)
   └─ Worker tick ── D1: schedules due now? ──► GitHub App installation token
                                                  └─ POST /repos/{o}/{r}/actions/workflows/{id}/dispatches
 GitHub ── workflow_run webhook ──► Worker ── D1: run status/conclusion
+                                      └─ Durable Object (one per account) ──► open tabs, over WebSocket
 Browser ── UI + JSON API ──► Worker ── GitHub (what can this user see?)
 ```
 
-- **A GitHub App** with Actions read & write and Contents read-only, installed on the accounts and repos you pick. The Worker signs a JWT with the App's private key and swaps it for a short-lived installation token for each dispatch. Nobody pastes a token anywhere.
+- **A GitHub App** with Actions, Contents, Workflows and Pull requests read & write, installed on the accounts and repos you pick. The Worker signs a JWT with the App's private key and swaps it for a short-lived installation token for each dispatch. Nobody pastes a token anywhere.
 - **Organizations are GitHub's.** An organization in Exectly is the GitHub account (org or user) the App is installed on, under the same name. Access is checked against GitHub when you sign in and every 5 minutes after:
   - If you can read a repo on GitHub, you see its schedules and runs.
   - If you can push to it, you can create, edit, pause or delete them.
   - People who leave the org on GitHub lose access here too.
-- **Sign-in uses the App's user authorization.** The user token is kept encrypted (AES-GCM) in the session row. It is only used to ask GitHub what you can access; dispatches never use it.
+- **Sign-in uses the App's user authorization.** The user token is kept encrypted (AES-GCM) in the session row. It is used to ask GitHub what you can access, and for changes to workflow files, so those commits and pull requests are yours and follow your rights and the branch's rules. Dispatches never use it.
 - **Run results:** each dispatch records how late it was. When the run finishes, the `workflow_run` webhook adds success or failure, duration and a link.
 - **Every workflow, every run:** the Workflows page lists all workflows in the installed repos with their triggers and last run, live from GitHub (cached 30 seconds per repo). You can run any `workflow_dispatch` workflow once from there, or turn its GitHub `on: schedule` into an Exectly schedule. The Runs page shows recent runs across all repos, whatever started them.
+- **Live updates:** GitHub's `workflow_run` webhooks (queued, running, finished) are passed on to open Exectly tabs over a WebSocket, so a run's status changes on screen a second or two after GitHub reports it. One Durable Object per GitHub account holds the connections and sends each change only to people who can see that repo; connections re-check access every 30 minutes. While connected, the page still asks GitHub once a minute for active runs, in case a webhook went missing. Without a connection (or locally, where webhooks can't arrive) it asks every 3 seconds while a run is queued or just started, then every 10 seconds.
+- **Workflow file changes:** Exectly can add `workflow_dispatch` to a workflow that lacks it, and remove a workflow's GitHub `schedule:` once Exectly runs it. It shows the diff first; you pick a commit to the default branch or a pull request (protected branches always get a pull request). Only the `on:` block changes; comments and formatting elsewhere stay byte for byte.
 - **Time zones:** schedules run in the IANA time zone you pick. If a run falls in the hour skipped by a daylight-saving change, it moves forward to the next valid time. If it falls in the repeated hour, it runs once.
 - **Missed ticks aren't replayed.** If the Worker was down, a late schedule runs once, then continues normally.
 - **Schedules belong to the org, not to a person.** Each one is attached to the GitHub account's permanent id and the repo; who created it is only recorded. People can leave and the App can be reinstalled (which gives it a new installation id), and the schedules stay put.
@@ -43,6 +46,7 @@ These are Cloudflare Workers Free limits, checked against Cloudflare's docs in D
 | D1 queries per invocation | 50 | Each tick uses 1 select, then 1 claim and 1 insert per schedule: 41 at most |
 | D1 rows read / written | 5M / 100k per day | Each dispatch writes about 3–5 rows (claim, run, trigger, indexes). That's roughly 20k+ dispatches a day before you hit the write cap. |
 | Cron triggers | 5 per account | Uses 1 |
+| Durable Objects requests | 100,000 / day | One per `workflow_run` webhook (about 3 per run), one per connection, and a keep-alive per open tab each minute (1,440 a day for a tab open all day). Tabs hidden for 5 minutes disconnect. Between events connections hibernate, which costs no duration. |
 
 In practice that covers hundreds of schedules, including a few that run every minute. Each tick holds at most 20 dispatches. If many schedules land on the same minute (for example 50 at `0 * * * *`), the rest go out a minute or two later.
 
@@ -94,8 +98,12 @@ On GitHub, go to **Settings → Developer settings → GitHub Apps → New GitHu
 
 **Repository permissions:**
 - Actions: **Read and write**, to dispatch workflows and receive `workflow_run`.
-- Contents: **Read-only**, to read workflow files and their inputs.
+- Contents: **Read and write**, to read workflow files and their inputs, and commit changes to them.
+- Workflows: **Read and write**, which GitHub requires for any change under `.github/workflows`.
+- Pull requests: **Read and write**, to open a pull request instead of committing.
 - Metadata: Read-only (GitHub requires it).
+
+With Contents read-only and no Workflows permission, everything works except changing workflow files.
 
 No organization or account permissions are needed.
 
@@ -145,7 +153,7 @@ When you update Exectly later and a new file appeared in `migrations/`, run `npm
 ### 6. Install the App and schedule something
 
 1. Open `https://github.com/apps/<GITHUB_APP_SLUG>/installations/new`, choose your account or an org, and pick the repos.
-2. In the workflow you want to run, add `workflow_dispatch` (you can keep the other triggers):
+2. The workflow you want to run needs `workflow_dispatch` (you can keep the other triggers). On the Workflows page, **Add workflow_dispatch** does it for you, or add it by hand:
 
    ```yaml
    on:
@@ -157,7 +165,7 @@ When you update Exectly later and a new file appeared in `migrations/`, run `npm
    ```
 
 3. Open `APP_URL`, sign in with GitHub, click **New schedule**, and pick the repo, workflow, cron and time zone.
-4. Once it runs reliably, remove the workflow's `schedule:` trigger so it doesn't run twice.
+4. If the workflow also has a GitHub `schedule:`, remove it so it doesn't run twice. **Move cron here** offers this right after creating the schedule, and **Remove GitHub cron** does it later.
 
 ## Local development
 
@@ -191,7 +199,7 @@ npm test
 npm run typecheck
 ```
 
-The tests cover cron parsing and time zones (including DST), reading `workflow_dispatch` inputs from YAML, and RS256 signing with PKCS#1 and PKCS#8 keys. They use Node's built-in test runner, which runs TypeScript directly.
+The tests cover cron parsing and time zones (including DST), reading `workflow_dispatch` inputs from YAML, the workflow file edits, and RS256 signing with PKCS#1 and PKCS#8 keys. They use Node's built-in test runner, which runs TypeScript directly.
 
 ## Layout
 
@@ -205,7 +213,9 @@ src/github.ts           App JWT, installation tokens, dispatch
 src/auth.ts             sign-in, sessions, token refresh
 src/access.ts           what a user can see/edit, from GitHub
 src/workflows.ts        find dispatchable workflows and their inputs
+src/workflowEdit.ts     add workflow_dispatch / remove schedule: in a workflow file
 src/webhooks.ts         installation + workflow_run events
+src/live.ts             live updates: one Durable Object per account, WebSockets to open tabs
 src/api.ts              JSON API for the UI
 public/                 UI: plain HTML/CSS/JS, no build step
 ```

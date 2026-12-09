@@ -5,8 +5,10 @@ import { type Session, getSession } from './auth.ts';
 import { CronError, describeCron, isValidTimeZone, nextRun, nextRuns, parseCron } from './cron.ts';
 import { type Dispatchable, dispatchSchedule, recordRuns } from './dispatcher.ts';
 import type { Env } from './env.ts';
-import { dispatchWorkflow, gh, installationToken } from './github.ts';
-import { HttpError, json } from './util.ts';
+import { GitHubError, dispatchWorkflow, gh, installationToken } from './github.ts';
+import { HttpError, decodeBase64Utf8, encodeBase64Utf8, json } from './util.ts';
+import { type GhRun, toRun } from './live.ts';
+import { EditError, type WorkflowChange, applyChange } from './workflowEdit.ts';
 import { listDispatchable, listWorkflows } from './workflows.ts';
 
 const MAX_INPUTS = 25;
@@ -40,11 +42,15 @@ export async function handleApi(req: Request, env: Env, url: URL): Promise<Respo
 
   let m: RegExpExecArray | null;
   if (path === '/me' && method === 'GET') return me(env, session, access);
+  if (path === '/live' && method === 'GET') return openLive(req, env, access, url);
   if (path === '/repos' && method === 'GET') return json({ repos: access.repos });
   if ((m = /^\/repos\/(\d+)\/workflows$/.exec(path)) && method === 'GET') return repoWorkflows(env, access, Number(m[1]));
+  if ((m = /^\/repos\/(\d+)\/branches$/.exec(path)) && method === 'GET') return repoBranches(env, access, Number(m[1]));
   if ((m = /^\/repos\/(\d+)\/actions$/.exec(path)) && method === 'GET') return repoActions(env, access, Number(m[1]), url.searchParams.has('refresh'));
   if ((m = /^\/repos\/(\d+)\/workflows\/(\d+)\/dispatch$/.exec(path)) && method === 'POST')
     return dispatchNow(req, env, access, Number(m[1]), Number(m[2]));
+  if ((m = /^\/repos\/(\d+)\/workflows\/(\d+)\/edit$/.exec(path)) && method === 'POST')
+    return editWorkflow(req, env, session, access, Number(m[1]), Number(m[2]));
   if (path === '/schedules' && method === 'GET') return listSchedules(env, access, url);
   if (path === '/schedules' && method === 'POST') return createSchedule(req, env, session, access);
   if ((m = /^\/schedules\/(\d+)$/.exec(path))) {
@@ -95,7 +101,20 @@ function me(env: Env, session: Session, access: Access): Response {
     user: session.user,
     accounts: access.accounts,
     install_url: `https://github.com/apps/${env.GITHUB_APP_SLUG}/installations/new`,
+    // GitHub's webhooks only reach a public URL; locally the page polls instead.
+    push: env.APP_URL.startsWith('https://'),
   });
+}
+
+/** WebSocket for live run updates of one account, limited to the repos this person can see. */
+function openLive(req: Request, env: Env, access: Access, url: URL): Response | Promise<Response> {
+  if ((req.headers.get('upgrade') ?? '').toLowerCase() !== 'websocket') throw new HttpError(426, 'Expected a WebSocket');
+  if (req.headers.get('origin') !== new URL(env.APP_URL).origin) throw new HttpError(403, 'Cross-origin request refused');
+  const accountId = Number(url.searchParams.get('account'));
+  if (!access.accounts.some((a) => a.id === accountId)) throw new HttpError(404, 'Unknown account');
+  const repos = access.repos.filter((r) => r.account_id === accountId).map((r) => r.id);
+  const hub = env.LIVE.get(env.LIVE.idFromName(String(accountId)));
+  return hub.fetch(new Request(req.url, { headers: { upgrade: 'websocket', 'x-exectly-repos': JSON.stringify(repos) } }));
 }
 
 async function repoWorkflows(env: Env, access: Access, repoId: number): Promise<Response> {
@@ -105,45 +124,32 @@ async function repoWorkflows(env: Env, access: Access, repoId: number): Promise<
   return json({ repo, workflows });
 }
 
+/** Branch names, default first, for the branch pickers. Cached a minute per repo. */
+const MAX_BRANCH_PAGES = 5;
+async function repoBranches(env: Env, access: Access, repoId: number): Promise<Response> {
+  const repo = findRepo(access, repoId);
+  const cacheKey = new Request(`${env.APP_URL}/__cache/repo-branches/${repo.id}`);
+  const cache = typeof caches === 'undefined' ? null : caches.default;
+  const hit = cache && (await cache.match(cacheKey));
+  if (hit) return json(await hit.json());
+
+  const token = await installationToken(env, repo.installation_id);
+  const base = `/repos/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.name)}/branches?per_page=100`;
+  const names: string[] = [];
+  let more = false;
+  for (let page = 1; page <= MAX_BRANCH_PAGES; page++) {
+    const list = await gh<{ name: string }[]>(token, 'GET', `${base}&page=${page}`);
+    names.push(...list.map((b) => b.name));
+    more = list.length === 100;
+    if (!more) break;
+  }
+  const others = names.filter((n) => n !== repo.default_branch).sort((a, b) => a.localeCompare(b));
+  const data = { default_branch: repo.default_branch, branches: [repo.default_branch, ...others], truncated: more };
+  if (cache) await cache.put(cacheKey, new Response(JSON.stringify(data), { headers: { 'cache-control': 'max-age=60' } }));
+  return json(data);
+}
+
 // ---- overview: every workflow and recent run of a repo, live from GitHub ----
-
-interface GhRun {
-  id: number;
-  workflow_id: number;
-  name: string | null;
-  display_title: string;
-  event: string;
-  status: string | null;
-  conclusion: string | null;
-  head_branch: string | null;
-  html_url: string;
-  run_number: number;
-  run_attempt?: number;
-  created_at: string;
-  run_started_at?: string;
-  updated_at: string;
-  actor?: { login: string; avatar_url: string } | null;
-}
-
-function toRun(r: GhRun) {
-  return {
-    id: r.id,
-    workflow_id: r.workflow_id,
-    name: r.name,
-    title: r.display_title,
-    event: r.event,
-    status: r.status,
-    conclusion: r.conclusion,
-    branch: r.head_branch,
-    html_url: r.html_url,
-    number: r.run_number,
-    attempt: r.run_attempt ?? 1,
-    created_at: Date.parse(r.created_at),
-    started_at: r.run_started_at ? Date.parse(r.run_started_at) : null,
-    updated_at: Date.parse(r.updated_at),
-    actor: r.actor?.login ?? null,
-  };
-}
 
 /** Shown runs per repo; the latest 100 are read to find each workflow's last run. */
 const OVERVIEW_RUNS = 30;
@@ -203,6 +209,97 @@ async function dispatchNow(req: Request, env: Env, access: Access, repoId: numbe
   if (r.error) throw new HttpError(502, `GitHub refused the dispatch (${r.status}): ${r.error}`);
   if (typeof caches !== 'undefined') await caches.default.delete(new Request(`${env.APP_URL}/__cache/repo-actions/${repo.id}`));
   return json({ ok: true, html_url: r.htmlUrl });
+}
+
+// ---- changing a workflow file: add workflow_dispatch, remove GitHub's cron ----
+
+const CHANGES: Record<WorkflowChange, { title: (file: string) => string; body: string; branch: string }> = {
+  add_dispatch: {
+    title: (file) => `Add workflow_dispatch to ${file}`,
+    body: 'Lets the workflow be started from outside GitHub, so Exectly can run it on time or on demand. Its other triggers are unchanged.',
+    branch: 'add-workflow-dispatch',
+  },
+  remove_schedule: {
+    title: (file) => `Remove the GitHub cron from ${file}`,
+    body: "Exectly now starts this workflow on schedule through workflow_dispatch, so GitHub's own `schedule:` trigger would only run it a second time, late.",
+    branch: 'remove-github-cron',
+  },
+};
+
+const NO_WRITE_PERMISSION =
+  "Exectly isn't allowed to change workflow files here yet. The GitHub App needs Contents, Workflows and Pull requests set to Read and write, and the account that installed it has to accept the new permissions.";
+
+/**
+ * Preview (preview: true) or save one change to a workflow file. Saving uses
+ * the signed-in person's own GitHub token, so the commit or pull request is
+ * theirs and GitHub applies their rights and the branch's rules.
+ */
+async function editWorkflow(req: Request, env: Env, session: Session, access: Access, repoId: number, workflowId: number): Promise<Response> {
+  const repo = findRepo(access, repoId);
+  requireWrite(repo);
+  const body = await readBody(req);
+  const change = body.change as WorkflowChange;
+  if (!(change in CHANGES)) throw new HttpError(400, 'Unknown change');
+  const token = session.accessToken;
+  const base = `/repos/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.name)}`;
+  const branch = repo.default_branch;
+
+  const wf = await gh<{ name: string; path: string }>(token, 'GET', `${base}/actions/workflows/${workflowId}`);
+  if (!wf.path.startsWith('.github/workflows/')) throw new HttpError(400, "GitHub manages this workflow; it has no file to change");
+  const filePath = `${base}/contents/${wf.path.split('/').map(encodeURIComponent).join('/')}`;
+  const [file, br] = await Promise.all([
+    gh<{ sha: string; content: string }>(token, 'GET', `${filePath}?ref=${encodeURIComponent(branch)}`),
+    gh<{ protected: boolean; commit: { sha: string } }>(token, 'GET', `${base}/branches/${encodeURIComponent(branch)}`),
+  ]);
+  const before = decodeBase64Utf8(file.content);
+  let after: string;
+  try {
+    after = applyChange(before, change);
+  } catch (e) {
+    if (e instanceof EditError) throw new HttpError(400, e.message);
+    throw e;
+  }
+  const fileName = wf.path.split('/').pop()!;
+  const { title, body: prBody, branch: branchPrefix } = CHANGES[change];
+
+  if (body.preview === true) {
+    return json({ path: wf.path, name: wf.name, branch, protected: br.protected, sha: file.sha, before, after });
+  }
+  if (body.base_sha !== file.sha) throw new HttpError(409, 'The file changed on GitHub after you reviewed it. Review the change again.');
+
+  const content = encodeBase64Utf8(after);
+  const wantCommit = body.mode !== 'pr';
+  let result: { mode: 'commit' | 'pr'; html_url: string; fell_back?: boolean } | null = null;
+  try {
+    if (wantCommit && !br.protected) {
+      try {
+        const r = await gh<{ commit: { html_url: string } }>(token, 'PUT', filePath, { message: title(fileName), content, sha: file.sha, branch });
+        result = { mode: 'commit', html_url: r.commit.html_url };
+      } catch (e) {
+        // Rulesets and protection that the branch API doesn't report land here.
+        if (!(e instanceof GitHubError) || ![403, 409, 422].includes(e.status) || /not accessible by integration/i.test(e.message)) throw e;
+      }
+    }
+    if (!result) {
+      const head = `exectly/${branchPrefix}-${workflowId}-${Date.now().toString(36)}`;
+      await gh(token, 'POST', `${base}/git/refs`, { ref: `refs/heads/${head}`, sha: br.commit.sha });
+      await gh(token, 'PUT', filePath, { message: title(fileName), content, sha: file.sha, branch: head });
+      const pr = await gh<{ html_url: string }>(token, 'POST', `${base}/pulls`, {
+        title: title(fileName),
+        head,
+        base: branch,
+        body: `${prBody}\n\nOpened from Exectly by @${session.user.login}.`,
+      });
+      result = { mode: 'pr', html_url: pr.html_url, fell_back: wantCommit || undefined };
+    }
+  } catch (e) {
+    if (e instanceof GitHubError && (e.status === 403 || e.status === 404)) throw new HttpError(403, NO_WRITE_PERMISSION);
+    if (e instanceof GitHubError) throw new HttpError(502, `GitHub refused the change (${e.status}): ${e.message}`);
+    throw e;
+  }
+
+  if (typeof caches !== 'undefined') await caches.default.delete(new Request(`${env.APP_URL}/__cache/repo-actions/${repo.id}`));
+  return json({ ok: true, ...result });
 }
 
 // ---- schedules ----

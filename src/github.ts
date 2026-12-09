@@ -103,6 +103,25 @@ export async function appJwt(env: Env): Promise<string> {
   return `${data}.${b64url(sig)}`;
 }
 
+// What the App itself asks for, and where its owner changes that. Kept a
+// minute per isolate, so a change in the App's settings shows up quickly.
+export interface AppInfo {
+  permissions: Record<string, string>;
+  settingsUrl: string;
+}
+let appInfoMemo: { at: number; info: AppInfo } | null = null;
+
+export async function appInfo(env: Env): Promise<AppInfo> {
+  if (appInfoMemo && Date.now() - appInfoMemo.at < 60_000) return appInfoMemo.info;
+  const app = await gh<{ slug: string; permissions: Record<string, string>; owner: { login: string; type: string } }>(await appJwt(env), 'GET', '/app');
+  const settingsUrl =
+    app.owner.type === 'Organization'
+      ? `https://github.com/organizations/${app.owner.login}/settings/apps/${app.slug}/permissions`
+      : `https://github.com/settings/apps/${app.slug}/permissions`;
+  appInfoMemo = { at: Date.now(), info: { permissions: app.permissions, settingsUrl } };
+  return appInfoMemo.info;
+}
+
 // Installation tokens live an hour. Keep them per isolate; a warm isolate
 // saves a subrequest per installation per tick.
 const tokenCache = new Map<number, { token: string; expiresAt: number }>();

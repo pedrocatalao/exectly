@@ -2,6 +2,7 @@
 
 import { resumeAccount } from './dispatcher.ts';
 import type { Env } from './env.ts';
+import { type GhRun, publishRun, toRun } from './live.ts';
 import { HttpError, hexToBytes, hmacSha256, json, timingSafeEqual } from './util.ts';
 
 interface InstallationEvent {
@@ -11,14 +12,8 @@ interface InstallationEvent {
 
 interface WorkflowRunEvent {
   action: string;
-  workflow_run: {
-    id: number;
-    status: string;
-    conclusion: string | null;
-    html_url: string;
-    run_started_at: string | null;
-    updated_at: string;
-  };
+  workflow_run: GhRun;
+  repository: { id: number; owner: { id: number } };
 }
 
 export async function handleWebhook(req: Request, env: Env): Promise<Response> {
@@ -106,8 +101,15 @@ async function onInstallation(env: Env, e: InstallationEvent, now: number): Prom
 }
 
 async function onWorkflowRun(env: Env, e: WorkflowRunEvent): Promise<void> {
-  if (e.action !== 'in_progress' && e.action !== 'completed') return;
   const r = e.workflow_run;
+  // Open tabs first: requested, in_progress and completed all change what they show.
+  try {
+    await publishRun(env, e.repository.owner.id, e.repository.id, toRun(r));
+  } catch (err) {
+    console.error('live push failed', err);
+  }
+  if (typeof caches !== 'undefined') await caches.default.delete(new Request(`${env.APP_URL}/__cache/repo-actions/${e.repository.id}`));
+  if (e.action !== 'in_progress' && e.action !== 'completed') return;
   // Only runs we dispatched have a row; for every other run this matches nothing.
   await env.DB.prepare(
     `UPDATE runs SET status = ?, conclusion = ?, html_url = COALESCE(html_url, ?),
