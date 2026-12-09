@@ -271,7 +271,54 @@ function describeTime(m: string, h: string): string {
     const [a, b = a] = h.split('-');
     return `Every minute from ${pad(a)}:00 to ${pad(b)}:59`;
   }
+  const ms = fieldValues(m, 0, 59);
+  const hs = fieldValues(h, 0, 23);
+  if (ms && hs) {
+    if (hs.length === 24 && ms.length === 1) return ms[0] === 0 ? 'Every hour, on the hour' : `Every hour at :${pad(ms[0])}`;
+    const hStep = evenStep(hs);
+    const mStep = evenStep(ms);
+    // e.g. "19 1/2": every 2 hours at :19, from 01:19 to 23:19
+    if (ms.length === 1 && hStep && hs.length > 2) {
+      const at = pad(ms[0]);
+      return `Every ${hStep} hours at :${at}, from ${pad(hs[0])}:${at} to ${pad(hs[hs.length - 1])}:${at}`;
+    }
+    // e.g. "5/15 *": every 15 minutes, at :05, :20, :35 and :50
+    if (hs.length === 24 && mStep && ms.length > 2) {
+      const marks = ms.map((x) => `:${pad(x)}`);
+      return ms.length <= 6 ? `Every ${mStep} minutes, at ${listText(marks)}` : `Every ${mStep} minutes from :${pad(ms[0])} to :${pad(ms[ms.length - 1])}`;
+    }
+    if (ms.length * hs.length <= 12) return `At ${hs.flatMap((hh) => ms.map((mm) => `${pad(hh)}:${pad(mm)}`)).join(', ')}`;
+    return `At minute ${listText(ms.map(String))} past hour ${listText(hs.map(String))}`;
+  }
   return `At minute ${m} past hour ${h}`;
+}
+
+/** The values a numeric minute or hour field matches, or null for anything fancier. */
+function fieldValues(field: string, min: number, max: number): number[] | null {
+  const out = new Set<number>();
+  for (const part of field.split(',')) {
+    const m = /^(\*|\d+)(?:-(\d+))?(?:\/(\d+))?$/.exec(part);
+    if (!m) return null;
+    const [, start, end, step] = m;
+    const a = start === '*' ? min : Number(start);
+    // "a/n" runs to the end of the range, like cron itself.
+    const b = start === '*' ? max : end !== undefined ? Number(end) : step ? max : a;
+    const by = step ? Number(step) : 1;
+    if (!(by > 0) || a < min || b > max || a > b) return null;
+    for (let v = a; v <= b; v += by) out.add(v);
+  }
+  return [...out].sort((x, y) => x - y);
+}
+
+/** The gap between consecutive values when it's always the same (and more than 1). */
+function evenStep(vals: number[]): number | null {
+  if (vals.length < 2) return null;
+  const d = vals[1] - vals[0];
+  return d > 1 && vals.every((v, i) => i === 0 || v - vals[i - 1] === d) ? d : null;
+}
+
+function listText(items: string[]): string {
+  return items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
 }
 
 function describeDays(c: Cron): string {

@@ -91,7 +91,13 @@ async function dispatchDue(env: Env, rows: Dispatchable[], now: number): Promise
   );
 }
 
-export async function dispatchSchedule(env: Env, s: Dispatchable): Promise<DispatchResult & { dispatchedAt: number }> {
+/**
+ * Dispatch a schedule's workflow. Without `userToken` it goes out as the App
+ * (GitHub shows exectly-dev[bot]); "Run now" passes the person's own token so
+ * GitHub shows who started it.
+ */
+export async function dispatchSchedule(env: Env, s: Dispatchable, userToken?: string): Promise<DispatchResult & { dispatchedAt: number }> {
+  if (userToken) return { ...(await dispatchWorkflow(userToken, s.owner, s.repo, s.workflow_id, s.ref, parseInputs(s.inputs_json))), dispatchedAt: Date.now() };
   if (s.installation_id === null) {
     return { status: 0, error: 'The App is not installed on this account', runId: null, htmlUrl: null, dispatchedAt: Date.now() };
   }
@@ -103,15 +109,17 @@ export async function dispatchSchedule(env: Env, s: Dispatchable): Promise<Dispa
     const msg = e instanceof Error ? e.message : String(e);
     return { status, error: `Could not get an installation token: ${msg}`, runId: null, htmlUrl: null, dispatchedAt: Date.now() };
   }
-  let inputs: Record<string, string> = {};
-  try {
-    inputs = JSON.parse(s.inputs_json);
-  } catch {
-    // stored by us; ignore if somehow corrupt
-  }
   const dispatchedAt = Date.now();
-  const r = await dispatchWorkflow(token, s.owner, s.repo, s.workflow_id, s.ref, inputs);
+  const r = await dispatchWorkflow(token, s.owner, s.repo, s.workflow_id, s.ref, parseInputs(s.inputs_json));
   return { ...r, dispatchedAt };
+}
+
+function parseInputs(json: string): Record<string, string> {
+  try {
+    return JSON.parse(json);
+  } catch {
+    return {}; // stored by us; ignore if somehow corrupt
+  }
 }
 
 export async function recordRuns(

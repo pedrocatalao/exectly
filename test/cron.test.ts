@@ -71,4 +71,11 @@ test('descriptions', () => {
   assert.equal(describeCron('0 9 * * 1-5'), 'At 09:00, on Monday through Friday');
   assert.equal(describeCron('0 8,20 1 * *'), 'At 08:00, 20:00, on day 1 of the month');
   assert.equal(describeCron('0 0 1 jan *'), 'At 00:00, on day 1 of the month in January');
+  // Steps that start somewhere other than 0
+  assert.equal(describeCron('19 1/2 * * *'), 'Every 2 hours at :19, from 01:19 to 23:19');
+  assert.equal(describeCron('0 8-18/3 * * 1-5'), 'Every 3 hours at :00, from 08:00 to 17:00, on Monday through Friday');
+  assert.equal(describeCron('5/15 * * * *'), 'Every 15 minutes, at :05, :20, :35 and :50');
+  assert.equal(describeCron('10/5 * * * *'), 'Every 5 minutes from :10 to :55');
+  assert.equal(describeCron('0,30 1/6 * * *'), 'At 01:00, 01:30, 07:00, 07:30, 13:00, 13:30, 19:00, 19:30, every day');
+  assert.equal(describeCron('0 0-23/1 * * *'), 'Every hour, on the hour');
 });

@@ -48,7 +48,7 @@ export async function handleApi(req: Request, env: Env, url: URL): Promise<Respo
   if ((m = /^\/repos\/(\d+)\/branches$/.exec(path)) && method === 'GET') return repoBranches(env, access, Number(m[1]));
   if ((m = /^\/repos\/(\d+)\/actions$/.exec(path)) && method === 'GET') return repoActions(env, access, Number(m[1]), url.searchParams.has('refresh'));
   if ((m = /^\/repos\/(\d+)\/workflows\/(\d+)\/dispatch$/.exec(path)) && method === 'POST')
-    return dispatchNow(req, env, access, Number(m[1]), Number(m[2]));
+    return dispatchNow(req, env, session, access, Number(m[1]), Number(m[2]));
   if ((m = /^\/repos\/(\d+)\/workflows\/(\d+)\/edit$/.exec(path)) && method === 'POST')
     return editWorkflow(req, env, session, access, Number(m[1]), Number(m[2]));
   if (path === '/schedules' && method === 'GET') return listSchedules(env, access, url);
@@ -59,7 +59,7 @@ export async function handleApi(req: Request, env: Env, url: URL): Promise<Respo
     if (method === 'PATCH') return updateSchedule(req, env, access, id);
     if (method === 'DELETE') return deleteSchedule(env, access, id);
   }
-  if ((m = /^\/schedules\/(\d+)\/run$/.exec(path)) && method === 'POST') return runNow(env, access, Number(m[1]));
+  if ((m = /^\/schedules\/(\d+)\/run$/.exec(path)) && method === 'POST') return runNow(env, session, access, Number(m[1]));
   if (path === '/runs' && method === 'GET') return listRuns(env, access, url);
   if (path === '/stats' && method === 'GET') return stats(env, access, url);
   throw new HttpError(404, 'Not found');
@@ -191,8 +191,11 @@ async function withRepo(data: Record<string, unknown>, repo: RepoAccess): Promis
   return json({ repo, ...data });
 }
 
-/** Run a workflow once, now, without a schedule. */
-async function dispatchNow(req: Request, env: Env, access: Access, repoId: number, workflowId: number): Promise<Response> {
+/**
+ * Run a workflow once, now. It's dispatched with the person's own token, so
+ * GitHub shows them as who started it; exectly-dev[bot] means a schedule.
+ */
+async function dispatchNow(req: Request, env: Env, session: Session, access: Access, repoId: number, workflowId: number): Promise<Response> {
   const repo = findRepo(access, repoId);
   requireWrite(repo);
   const body = await readBody(req);
@@ -205,7 +208,7 @@ async function dispatchNow(req: Request, env: Env, access: Access, repoId: numbe
   const missing = Object.entries(workflow.inputs).filter(([k, i]) => i.required && i.default === null && !(k in inputs));
   if (missing.length) throw new HttpError(400, `Missing required input: ${missing.map(([k]) => k).join(', ')}`);
 
-  const r = await dispatchWorkflow(token, repo.owner, repo.name, workflow.id, ref, inputs);
+  const r = await dispatchWorkflow(session.accessToken, repo.owner, repo.name, workflow.id, ref, inputs);
   if (r.error) throw new HttpError(502, `GitHub refused the dispatch (${r.status}): ${r.error}`);
   if (typeof caches !== 'undefined') await caches.default.delete(new Request(`${env.APP_URL}/__cache/repo-actions/${repo.id}`));
   return json({ ok: true, html_url: r.htmlUrl });
@@ -513,10 +516,11 @@ async function deleteSchedule(env: Env, access: Access, id: number): Promise<Res
   return json({ ok: true });
 }
 
-async function runNow(env: Env, access: Access, id: number): Promise<Response> {
+async function runNow(env: Env, session: Session, access: Access, id: number): Promise<Response> {
   const s = await loadSchedule(env, access, id);
   requireWrite(findRepo(access, s.repo_id));
-  const result = await dispatchSchedule(env, s);
+  // As the person, like the Run button: only scheduled runs show the bot.
+  const result = await dispatchSchedule(env, s, session.accessToken);
   await recordRuns(env, [{ schedule: s, kind: 'manual', scheduledFor: result.dispatchedAt, result }]);
   if (result.error) throw new HttpError(502, `GitHub refused the dispatch (${result.status}): ${result.error}`);
   return json({ ok: true, html_url: result.htmlUrl });
