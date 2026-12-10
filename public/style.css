@@ -296,6 +296,7 @@ html:not(.signed-in) #app > .boot { display: none; }
 #toasts { position: fixed; bottom: 1rem; left: 50%; transform: translateX(-50%); display: grid; gap: 0.5rem; z-index: 20; width: min(560px, calc(100% - 2rem)); }
 .toast { background: var(--text); color: var(--bg); padding: 0.65rem 1rem; border-radius: 8px; box-shadow: 0 6px 24px rgb(0 0 0 / 0.2); font-weight: 500; }
 .toast.bad { background: var(--bad); color: #fff; }
+.toast a { color: inherit; text-decoration: underline; }
 
 /* ---- navigation: sections, then organizations ---- */
 .side a.current { color: var(--text); font-weight: 650; background: color-mix(in srgb, var(--surface-2) 70%, transparent); }

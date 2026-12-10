@@ -62,6 +62,11 @@ function toast(message, kind = '') {
   setTimeout(() => el.remove(), kind === 'bad' ? 7000 : 3500);
 }
 
+/** A run was started: say so, with a link to it on GitHub for whoever wants it (the page stays here). */
+function runStarted(text, url) {
+  return url ? [text, ' · ', h('a', { href: url, target: '_blank', rel: 'noopener' }, 'View on GitHub')] : text;
+}
+
 const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
 function rel(t) {
   const s = Math.round((t - Date.now()) / 1000);
@@ -1274,8 +1279,7 @@ function openRunDialog(repo, w) {
           try {
             const r = await api(`/repos/${repo.id}/workflows/${w.id}/dispatch`, { method: 'POST', body: { ref: refInput.value, inputs: collectInputs(inputsBox) } });
             dialog.close();
-            toast(`Started ${w.name}`);
-            if (r.html_url) window.open(r.html_url, '_blank', 'noopener');
+            toast(runStarted(`Started ${w.name}`, r.html_url));
             expectRun(repo);
           } catch (e) {
             errorBox.textContent = e.message;
@@ -1787,8 +1791,7 @@ async function renderSchedule(seq, id) {
         { class: 'actions' },
         act('Run now', async () => {
           const r = await api(`/schedules/${s.id}/run`, { method: 'POST' });
-          toast('Dispatched');
-          if (r.html_url) window.open(r.html_url, '_blank', 'noopener');
+          toast(runStarted('Dispatched', r.html_url));
         }),
         act(s.enabled ? 'Pause' : 'Resume', async () => {
           await api(`/schedules/${s.id}`, { method: 'PATCH', body: { enabled: !s.enabled } });
