@@ -94,111 +94,94 @@
     <div id="app">
       <div class="boot">Loading…</div>
       <main class="landing">
-        <section class="hero">
-          <div class="hero-logo"><span class="logo"><img src="/logo.png" alt="" width="72" height="72" /></span></div>
-          <p class="wordmark">Exectly.at</p>
-          <h1 class="lead">Execute your GitHub workflows exactly at the time you set.</h1>
-          <p class="sub">
-            GitHub’s <code>on: schedule</code> can run hours late, or not at all. Exectly starts your workflows through
-            <code>workflow_dispatch</code> on the minute you asked for.
-          </p>
-          <a class="btn primary big" href="/auth/login">Sign in with GitHub</a>
-          <ul class="points">
-            <li><strong>On the minute. </strong>Each run is dispatched at the second its minute starts, not whenever GitHub gets to it.</li>
-            <li><strong>Every workflow, one page. </strong>All your workflows and their runs across repos, updating live.</li>
-            <li><strong>Your org, as on GitHub. </strong>See the schedules of every repo you can open; change them where you can push.</li>
-            <li><strong>Nothing to paste. </strong>A GitHub App with Actions access, only on the repositories you pick.</li>
-          </ul>
+        <header class="lp-nav">
+          <a class="lp-brand" href="/"><img src="/logo.png" alt="" width="52" height="52" />Exectly.at</a>
+          <a class="btn small" href="/auth/login">Sign in</a>
+        </header>
+
+        <section class="lp-hero">
+          <div class="lp-copy">
+            <p class="lp-eyebrow">Cron for GitHub Actions</p>
+            <h1>Execute your GitHub workflows <em>exactly</em> at the time you set.</h1>
+            <p class="lp-sub">
+              GitHub’s <code>on: schedule</code> runs late, sometimes by hours, sometimes not at all. Exectly.at starts your
+              workflows through <code>workflow_dispatch</code> on the minute.
+            </p>
+            <div class="lp-actions">
+              <a class="btn lp-cta" href="/auth/login"><svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>Sign in with GitHub</a>
+              <a class="lp-more" href="#faq">Why is GitHub late? →</a>
+            </div>
+          </div>
+
+          <figure class="lp-compare">
+            <figcaption>A run due at <strong>09:00</strong>, for example</figcaption>
+            <div class="lp-row is-late">
+              <span class="lp-who">GitHub <code>schedule</code></span>
+              <span class="lp-bar"><i style="width: 78%"></i></span>
+              <span class="lp-delta">+47 min</span>
+            </div>
+            <div class="lp-row is-on-time">
+              <span class="lp-who">Exectly.at</span>
+              <span class="lp-bar"><i style="width: 2%"></i></span>
+              <span class="lp-delta">+0.4 s</span>
+            </div>
+          </figure>
         </section>
 
-        <section class="landing-section">
-          <h2>Why GitHub Actions schedules run late</h2>
-          <p>
-            GitHub treats the <code>schedule</code> trigger as best-effort. Its documentation warns that scheduled runs can be delayed
-            when GitHub Actions is busy, especially at the start of every hour, and that some queued runs may be dropped. In practice,
-            a cron set for 09:00 often starts minutes or even hours later, and sometimes never starts.
-          </p>
-          <p>
-            A <code>workflow_dispatch</code> event is different: GitHub queues it right away, like clicking <em>Run workflow</em>.
-            Exectly.at keeps your cron schedule and sends that dispatch at the exact minute, so the run starts on time.
-          </p>
+        <section class="lp-features" aria-label="Features">
+          <div>
+            <h2>On the minute</h2>
+            <p>Dispatched the second its minute starts, in your time zone, daylight saving included.</p>
+          </div>
+          <div>
+            <h2>Every workflow, one page</h2>
+            <p>All workflows and runs across your repos and organizations, updating live.</p>
+          </div>
+          <div>
+            <h2>Follows GitHub</h2>
+            <p>A GitHub App on the repos you pick. Who sees and changes what mirrors GitHub.</p>
+          </div>
         </section>
 
-        <section class="landing-section">
-          <h2>How it works</h2>
-          <ol class="steps">
-            <li><strong>Sign in with GitHub</strong> and install the Exectly.at GitHub App on the repositories you choose.</li>
-            <li><strong>Pick a workflow, a cron expression and a time zone.</strong> Exectly.at can add <code>workflow_dispatch</code> to the workflow and remove its old <code>on: schedule</code>, showing you the diff first.</li>
-            <li><strong>Exectly.at dispatches it on the minute.</strong> Every run is recorded with how late it started and how it ended, with a link to GitHub.</li>
-          </ol>
-        </section>
-
-        <section class="landing-section">
-          <h2>More than a cron</h2>
-          <ul class="features">
-            <li><strong>Every workflow and run in one dashboard.</strong> All repositories and organizations the App is on, with live status from GitHub.</li>
-            <li><strong>Time zones that know about daylight saving.</strong> Write the schedule in your local time, not UTC.</li>
-            <li><strong>Run any workflow now</strong>, with its inputs, as yourself.</li>
-            <li><strong>Permissions follow GitHub.</strong> If you can read a repo you see its schedules; if you can push, you can change them.</li>
-            <li><strong>Auto-pause with a reason</strong> after repeated failures, or when the App is removed.</li>
-          </ul>
-        </section>
-
-        <section class="landing-section faq">
+        <section class="lp-faq" id="faq">
           <h2>Questions</h2>
           <details>
             <summary>Why is my GitHub Actions scheduled workflow not running on time?</summary>
             <p>
-              GitHub runs <code>on: schedule</code> on a best-effort basis. Scheduled runs are delayed when GitHub Actions is under
-              load, which is common at the start of every hour, and some are dropped. Delays of several minutes to over an hour are
-              common. A <code>workflow_dispatch</code> starts right away, so Exectly.at keeps your schedule and dispatches the
-              workflow at the exact minute.
+              GitHub runs <code>on: schedule</code> on a best-effort basis: scheduled runs are delayed when GitHub Actions is busy,
+              especially at the start of every hour, and some are dropped. A <code>workflow_dispatch</code> starts right away, so
+              Exectly.at keeps your cron and dispatches the workflow at the exact minute.
             </p>
           </details>
           <details>
             <summary>Why didn’t my GitHub Actions cron trigger at all?</summary>
-            <p>Check these first:</p>
-            <ul>
-              <li>The run was dropped while GitHub Actions was under load.</li>
-              <li>The workflow file with the schedule is not on the default branch.</li>
-              <li>The cron is in UTC, not your local time, so it ran at a different hour.</li>
-              <li>The interval is shorter than 5 minutes, the shortest GitHub allows.</li>
-              <li>In a public repository, GitHub disabled the scheduled workflow after 60 days without activity.</li>
-            </ul>
-            <p>Exectly.at avoids the load-related delays and drops by dispatching the workflow itself, in the time zone you pick.</p>
+            <p>
+              Usually one of these: the run was dropped under load; the workflow isn’t on the default branch; the cron is in UTC,
+              not your local time; the interval is under 5 minutes; or, in a public repo, GitHub disabled the schedule after 60 days
+              without activity. Exectly.at fixes the first and lets you write the schedule in your own time zone.
+            </p>
           </details>
           <details>
             <summary>How do I run a GitHub Actions workflow at an exact time?</summary>
             <p>
-              Give the workflow a <code>workflow_dispatch</code> trigger and have something outside GitHub send the dispatch at the
-              right moment. That is what Exectly.at does: set the cron and time zone, and it dispatches the workflow on the minute.
+              Give it a <code>workflow_dispatch</code> trigger and send the dispatch from outside GitHub at the right moment. That’s
+              what Exectly.at does: set a cron and a time zone, and it dispatches on the minute.
             </p>
           </details>
           <details>
             <summary>Do I have to change my workflow?</summary>
             <p>
-              The workflow needs a <code>workflow_dispatch</code> trigger. Exectly.at can add it for you, as a commit or a pull request,
-              and remove the old <code>on: schedule</code> so the workflow doesn’t also run late from GitHub’s own schedule.
-            </p>
-          </details>
-          <details>
-            <summary>Who shows as the actor on GitHub?</summary>
-            <p>
-              Scheduled runs show <strong>exectly-at</strong>, marked as a bot. Runs you start by hand from Exectly.at show you, like runs started
-              on GitHub itself.
+              It needs a <code>workflow_dispatch</code> trigger. Exectly.at offers to add it the first time, as a commit or a pull
+              request, and can remove the old <code>on: schedule</code> so it doesn’t also run late.
             </p>
           </details>
           <details>
             <summary>What access does the GitHub App need?</summary>
             <p>
-              Actions, to start workflows and read runs. Contents, Workflows and Pull requests are used only when you ask Exectly.at to
-              change a workflow file. You choose which repositories the App can see.
+              Actions, to start workflows and read runs. Contents, Workflows and Pull requests only when you ask it to change a
+              workflow file. You choose the repositories.
             </p>
           </details>
-        </section>
-
-        <section class="landing-cta">
-          <a class="btn primary big" href="/auth/login">Sign in with GitHub</a>
         </section>
       </main>
     </div>
