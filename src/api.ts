@@ -3,6 +3,7 @@
 import { type Access, type RepoAccess, findRepo, getAccess, reposKey, requireWrite } from './access.ts';
 import { type Session, getSession } from './auth.ts';
 import { CronError, describeCron, isValidTimeZone, nextRun, nextRuns, parseCron } from './cron.ts';
+import { githubCron, withLateness } from './githubCron.ts';
 import { type Dispatchable, armClock, dispatchSchedule, recordRuns } from './dispatcher.ts';
 import type { Env } from './env.ts';
 import { GitHubError, dispatchWorkflow, gh, installationToken } from './github.ts';
@@ -178,8 +179,8 @@ async function repoActions(env: Env, access: Access, repoId: number, refresh: bo
   for (const r of runs) if (!lastByWorkflow.has(r.workflow_id)) lastByWorkflow.set(r.workflow_id, r);
 
   const data = {
-    workflows: workflows.map((w) => ({ ...w, last_run: lastByWorkflow.get(w.id) ?? null })),
-    runs: runs.slice(0, OVERVIEW_RUNS),
+    workflows: workflows.map((w) => ({ ...w, last_run: lastByWorkflow.get(w.id) ?? null, ...githubCron(w.id, w.crons, runs) })),
+    runs: withLateness(runs.slice(0, OVERVIEW_RUNS), new Map(workflows.map((w) => [w.id, w.crons]))),
     fetched_at: Date.now(),
   };
   if (cache) {

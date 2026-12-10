@@ -78,6 +78,14 @@ function when(t, timeZone) {
   if (!t) return h('span', { class: 'muted' }, '—');
   return h('time', { datetime: new Date(t).toISOString(), title: absTime(t, timeZone) }, rel(t));
 }
+/** "47 min", "2 h 5 min": how late GitHub started a scheduled run. */
+function lateBy(ms) {
+  const m = Math.round(ms / 60_000);
+  if (m < 60) return `${m} min`;
+  const hrs = Math.floor(m / 60);
+  return m % 60 ? `${hrs} h ${m % 60} min` : `${hrs} h`;
+}
+
 function delay(ms) {
   if (ms == null) return '—';
   const s = Math.max(0, ms) / 1000;
@@ -457,6 +465,26 @@ function upNext(schedules) {
   );
 }
 
+/** Two lines: what started a run, then who (or, for scheduled runs, how late). */
+function trigger(what, detail) {
+  return h('div', { class: 'trigger' }, what, detail ? h('span', { class: 'sub' }, detail) : null);
+}
+
+/** How late a scheduled run started; under a minute counts as on time. */
+function lateness(ms, exact) {
+  if (ms == null) return null;
+  if (ms < 60_000) return h('span', { class: 'good-text' }, exact ? `on time · ${delay(ms)}` : 'on time');
+  return h('span', { class: 'warn-text' }, `${lateBy(ms)} late`);
+}
+
+function triggerCell(r, ours) {
+  if (ours?.kind === 'schedule') return trigger(h('span', { class: 'exectly-tag' }, 'Exectly schedule'), lateness(ours.dispatched_at - ours.scheduled_for, true));
+  if (ours) return trigger(h('span', { class: 'exectly-tag' }, 'Run now (Exectly)'), actorLabel(r.actor));
+  // GitHub credits its own cron runs to whoever last edited the cron, so the lateness says more.
+  if (r.event === 'schedule') return trigger('GitHub cron', lateness(r.late_ms, false));
+  return trigger(eventLabel(r.event), actorLabel(r.actor));
+}
+
 /** Recent runs across repos. Rows are { repo, run, ours } from GitHub, or { repo, refused } for a dispatch GitHub refused. */
 function activityTable(rows) {
   return h(
@@ -465,7 +493,7 @@ function activityTable(rows) {
     h(
       'table',
       {},
-      h('thead', {}, h('tr', {}, h('th', {}, 'Result'), h('th', {}, 'Workflow'), h('th', {}, 'Trigger'), h('th', {}, 'Started'), h('th', {}, 'Delay'), h('th', {}, 'Took'), h('th', {}, 'By'))),
+      h('thead', {}, h('tr', {}, h('th', {}, 'Result'), h('th', {}, 'Workflow'), h('th', {}, 'Trigger'), h('th', {}, 'Started'), h('th', {}, 'Took'))),
       h(
         'tbody',
         {},
@@ -476,22 +504,18 @@ function activityTable(rows) {
                 {},
                 h('td', {}, pill('bad', 'dispatch failed', refused.error)),
                 h('td', {}, h('a', { class: 'name', href: `#/s/${refused.schedule_id}` }, refused.workflow_name), h('span', { class: 'sub' }, `${repo.full_name} · ${refused.error}`)),
-                h('td', {}, h('span', { class: 'exectly-tag' }, refused.kind === 'manual' ? 'Exectly, manual' : 'Exectly')),
+                h('td', {}, trigger(h('span', { class: 'exectly-tag' }, refused.kind === 'manual' ? 'Run now (Exectly)' : 'Exectly schedule'), h('span', { class: 'bad-text' }, 'not started'))),
                 h('td', { class: 'num' }, when(refused.dispatched_at)),
                 h('td', { class: 'num' }, '—'),
-                h('td', { class: 'num' }, '—'),
-                h('td', { class: 'muted' }, '—'),
               )
             : h(
                 'tr',
                 {},
                 h('td', {}, ghRunPill(r)),
                 h('td', {}, h('a', { class: 'name', href: r.html_url, target: '_blank', rel: 'noopener' }, r.name || r.title), h('span', { class: 'sub' }, `${repo.full_name} · #${r.number}` + (r.branch ? ` · ${r.branch}` : ''))),
-                h('td', {}, ours ? h('span', { class: 'exectly-tag' }, ours.kind === 'manual' ? 'Exectly, manual' : 'Exectly') : h('span', { class: 'muted' }, eventLabel(r.event))),
+                h('td', {}, triggerCell(r, ours)),
                 h('td', { class: 'num' }, when(r.started_at || r.created_at)),
-                h('td', { class: 'num' }, ours?.kind === 'schedule' ? delay(ours.dispatched_at - ours.scheduled_for) : h('span', { class: 'muted' }, '—')),
                 h('td', { class: 'num' }, duration(r)),
-                h('td', { class: 'muted' }, actorLabel(r.actor)),
               ),
         ),
       ),
@@ -818,6 +842,7 @@ function applyPush(msg) {
 function mergeRun(data, run) {
   const old = data.runs.find((r) => r.id === run.id);
   if (old && old.updated_at > run.updated_at) return data;
+  if (old?.late_ms != null && run.late_ms == null) run = { ...run, late_ms: old.late_ms };
   const runs = [run, ...data.runs.filter((r) => r.id !== run.id)].sort((a, b) => b.created_at - a.created_at).slice(0, 30);
   const workflows = data.workflows.map((w) =>
     w.id === run.workflow_id && (!w.last_run || w.last_run.id === run.id || w.last_run.created_at <= run.created_at) ? { ...w, last_run: run } : w,
@@ -1046,8 +1071,23 @@ function scheduleCell(w, sched, canRun) {
         w?.crons.length > 0 && h('span', { class: 'sub warn-text', title: `GitHub cron (UTC): ${w.crons.join(', ')}` }, 'GitHub’s cron runs it too'),
       ),
     );
-  if (w.crons.length)
-    return h('div', {}, h('span', { class: 'tag', title: 'GitHub’s own schedule: in UTC, and often run late' }, 'GitHub cron'), ' ', h('code', {}, w.crons[0]), h('span', { class: 'sub' }, 'UTC · often late'));
+  if (w.crons.length) {
+    // GitHub's own schedule, in words like Exectly's, with how late GitHub started the last one.
+    const words = w.crons.map((c, i) => w.cron_descriptions?.[i] || c);
+    const last = w.github_last_scheduled;
+    let lateness = 'GitHub cron, UTC';
+    if (last) {
+      const late = last.late_ms;
+      const label = late < 60_000 ? 'last one on time' : `last one ${lateBy(late)} late`;
+      lateness = ['GitHub cron, UTC · ', h('a', { class: late < 60_000 ? '' : 'warn-text', href: last.html_url, target: '_blank', rel: 'noopener', title: `Due ${absTime(last.due_at, 'UTC')} UTC, started ${absTime(last.created_at)}` }, label)];
+    }
+    return h(
+      'div',
+      {},
+      h('span', { class: 'sched-link', title: `GitHub cron (UTC): ${w.crons.join(', ')}` }, words[0] + (words.length > 1 ? ` (+${words.length - 1} more)` : '')),
+      h('span', { class: 'sub' }, lateness),
+    );
+  }
   if (!w.dispatchable && !canRun) return h('span', { class: 'muted small', title: 'It needs workflow_dispatch: under on: to be started from outside GitHub, and you can’t change this workflow file.' }, 'no workflow_dispatch');
   return h('span', { class: 'muted' }, '—');
 }

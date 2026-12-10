@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { CronError, describeCron, nextRun, nextRuns, parseCron } from '../src/cron.ts';
+import { CronError, describeCron, nextRun, nextRuns, parseCron, previousRun } from '../src/cron.ts';
 
 const at = (iso: string) => Date.parse(iso);
 const iso = (t: number | null) => (t === null ? null : new Date(t).toISOString());
@@ -78,4 +78,15 @@ test('descriptions', () => {
   assert.equal(describeCron('10/5 * * * *'), 'Every 5 minutes from :10 to :55');
   assert.equal(describeCron('0,30 1/6 * * *'), 'At 01:00, 01:30, 07:00, 07:30, 13:00, 13:30, 19:00, 19:30, every day');
   assert.equal(describeCron('0 0-23/1 * * *'), 'Every hour, on the hour');
+});
+
+test('previousRun finds the last due time at or before an instant', () => {
+  const c = parseCron('20 14 * * 5'); // Fridays 14:20 UTC
+  // A run GitHub started 47 minutes late was due at 14:20 that Friday.
+  assert.equal(iso(previousRun(c, 'UTC', at('2026-12-04T15:07:12Z'))), '2026-12-04T14:20:00.000Z');
+  assert.equal(iso(previousRun(c, 'UTC', at('2026-12-04T14:20:00Z'))), '2026-12-04T14:20:00.000Z');
+  // Looks back a week by default; nothing due within a shorter window.
+  assert.equal(iso(previousRun(c, 'UTC', at('2026-12-02T10:00:00Z'))), '2026-11-27T14:20:00.000Z');
+  assert.equal(previousRun(c, 'UTC', at('2026-12-02T10:00:00Z'), 2 * 86_400_000), null);
+  assert.equal(iso(previousRun(parseCron('19 */2 * * *'), 'UTC', at('2026-12-10T13:40:00Z'))), '2026-12-10T12:19:00.000Z');
 });

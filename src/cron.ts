@@ -230,6 +230,20 @@ export function nextRun(c: Cron, tz: string, after: number): number | null {
   return null;
 }
 
+/**
+ * Last instant at or before `at` that matches, looking back at most `within`
+ * ms; null if none. Used to tell when a late run was due. It looks back 2
+ * hours first and widens from there, so frequent crons stay cheap.
+ */
+export function previousRun(c: Cron, tz: string, at: number, within = 8 * 86_400_000): number | null {
+  for (let span = 2 * 3_600_000; ; span = Math.min(span * 4, within)) {
+    let last: number | null = null;
+    let t: number | null = at - span - 60_000;
+    for (let guard = 0; guard < 2_000 && (t = nextRun(c, tz, t)) !== null && t <= at; guard++) last = t;
+    if (last !== null || span >= within) return last;
+  }
+}
+
 export function nextRuns(c: Cron, tz: string, after: number, count: number): number[] {
   const out: number[] = [];
   let t: number | null = after;
