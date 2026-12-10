@@ -2,21 +2,22 @@
 
 **Cron for GitHub Actions that runs on time.**
 
-GitHub's `on: schedule` is best-effort: under load, runs start hours late or never start. Exectly is a small Cloudflare Worker that ticks every minute and starts your workflows through `workflow_dispatch`, which GitHub runs right away. It comes with a web UI, "Sign in with GitHub", and per-organization dashboards. It fits in Cloudflare's free plan.
+GitHub's `on: schedule` is best-effort: under load, runs start hours late or never start. Exectly is a small Cloudflare Worker that starts your workflows on the minute through `workflow_dispatch`, which GitHub runs right away. It comes with a web UI, "Sign in with GitHub", and per-organization dashboards. It fits in Cloudflare's free plan.
 
 You host it on your own Cloudflare account, as your own GitHub App.
 
 ## How it works
 
 ```
-Cloudflare cron (* * * * *)
-  └─ Worker tick ── D1: schedules due now? ──► GitHub App installation token
+Clock Durable Object: alarm at the next due run (backed up by a * * * * * cron)
+  └─ tick ── D1: schedules due now? ──► GitHub App installation token
                                                  └─ POST /repos/{o}/{r}/actions/workflows/{id}/dispatches
 GitHub ── workflow_run webhook ──► Worker ── D1: run status/conclusion
                                       └─ Durable Object (one per account) ──► open tabs, over WebSocket
 Browser ── UI + JSON API ──► Worker ── GitHub (what can this user see?)
 ```
 
+- **On the minute:** Cloudflare starts a Worker's `* * * * *` cron at a fixed second of its own choosing (about 21 seconds past the minute for exectly.dev), so dispatching from the cron alone made every run about 20 seconds late. A single Durable Object, the Clock, keeps an alarm set for the next due schedule instead. Alarms fire within milliseconds of their time, so a run due at 09:00 is dispatched at 09:00:00. The cron still runs every minute: it dispatches anything the alarm missed and re-arms it.
 - **A GitHub App** with Actions, Contents, Workflows and Pull requests read & write, installed on the accounts and repos you pick. The Worker signs a JWT with the App's private key and swaps it for a short-lived installation token for each dispatch. Nobody pastes a token anywhere.
 - **Organizations are GitHub's.** An organization in Exectly is the GitHub account (org or user) the App is installed on, under the same name. Access is checked against GitHub when you sign in, and every minute while an Exectly page is open; changes show up on the page without a reload:
   - If you can read a repo on GitHub, you see its schedules and runs.
@@ -47,7 +48,7 @@ These are Cloudflare Workers Free limits, checked against Cloudflare's docs in D
 | D1 queries per invocation | 50 | Each tick uses 1 select, then 1 claim and 1 insert per schedule: 41 at most |
 | D1 rows read / written | 5M / 100k per day | Each dispatch writes about 3–5 rows (claim, run, trigger, indexes). That's roughly 20k+ dispatches a day before you hit the write cap. |
 | Cron triggers | 5 per account | Uses 1 |
-| Durable Objects requests | 100,000 / day | One per `workflow_run` webhook (about 3 per run), one per connection, and a keep-alive per open tab each minute (1,440 a day for a tab open all day). Tabs hidden for 5 minutes disconnect. Between events connections hibernate, which costs no duration. |
+| Durable Objects requests | 100,000 / day | One per minute that has a due schedule (the Clock's alarm, 1,440 a day at most), one per `workflow_run` webhook (about 3 per run), one per connection, and a keep-alive per open tab each minute (1,440 a day for a tab open all day). Tabs hidden for 5 minutes disconnect. Between events connections hibernate, which costs no duration. |
 
 In practice that covers hundreds of schedules, including a few that run every minute. Each tick holds at most 20 dispatches. If many schedules land on the same minute (for example 50 at `0 * * * *`), the rest go out a minute or two later.
 
@@ -208,7 +209,8 @@ The tests cover cron parsing and time zones (including DST), reading `workflow_d
 wrangler.jsonc          Worker, cron trigger, D1 binding, static assets
 migrations/             D1 schema
 src/index.ts            fetch + scheduled entry points
-src/dispatcher.ts       the per-minute tick
+src/dispatcher.ts       the tick: find due schedules, claim, dispatch, record
+src/clock.ts            alarm that runs the tick on the minute
 src/cron.ts             cron parser, next-run in a time zone, descriptions
 src/github.ts           App JWT, installation tokens, dispatch
 src/auth.ts             sign-in, sessions, token refresh

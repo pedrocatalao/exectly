@@ -46,11 +46,26 @@ export async function runTick(env: Env, scheduledTime: number): Promise<void> {
     .all<Dispatchable>();
 
   if (due.results.length) await dispatchDue(env, due.results, now);
+}
 
-  // Once an hour, drop old runs.
-  if (new Date(scheduledTime).getUTCMinutes() === 0) {
-    await env.DB.prepare(`DELETE FROM runs WHERE dispatched_at < ?`).bind(now - RUN_RETENTION_DAYS * 86_400_000).run();
-  }
+/** Once an hour (from the cron tick), drop old runs. */
+export async function pruneRuns(env: Env, now: number): Promise<void> {
+  await env.DB.prepare(`DELETE FROM runs WHERE dispatched_at < ?`).bind(now - RUN_RETENTION_DAYS * 86_400_000).run();
+}
+
+/** Anything already due goes out this soon, not instantly, so a stuck backlog can't spin the alarm. */
+const OVERDUE_RETRY_MS = 5_000;
+
+/**
+ * Point the Clock's alarm at the next due schedule (see clock.ts). Called after
+ * every tick and whenever a schedule's next run may have moved earlier.
+ */
+export async function armClock(env: Env, clock?: { arm(at: number | null): Promise<void> }): Promise<void> {
+  const row = await env.DB.prepare(
+    `SELECT MIN(s.next_run_at) AS at FROM schedules s JOIN accounts a ON a.id = s.account_id WHERE s.enabled = 1`,
+  ).first<{ at: number | null }>();
+  const at = row?.at == null ? null : Math.max(row.at, Date.now() + (row.at <= Date.now() ? OVERDUE_RETRY_MS : 0));
+  await (clock ?? env.CLOCK.get(env.CLOCK.idFromName('clock'))).arm(at);
 }
 
 async function dispatchDue(env: Env, rows: Dispatchable[], now: number): Promise<void> {
@@ -176,5 +191,6 @@ export async function resumeAccount(env: Env, accountId: number, kinds: PauseKin
       ).bind(s.id, now, next);
     }),
   );
+  await armClock(env);
   return paused.results.length;
 }

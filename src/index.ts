@@ -1,11 +1,12 @@
 import { handleApi } from './api.ts';
 import { callback, login, logout } from './auth.ts';
-import { runTick } from './dispatcher.ts';
+import { armClock, pruneRuns, runTick } from './dispatcher.ts';
 import type { Env } from './env.ts';
 import { GitHubError } from './github.ts';
 import { HttpError, json } from './util.ts';
 import { handleWebhook } from './webhooks.ts';
 
+export { Clock } from './clock.ts';
 export { LiveHub } from './live.ts';
 
 export default {
@@ -29,6 +30,17 @@ export default {
   },
 
   async scheduled(controller, env, ctx): Promise<void> {
-    ctx.waitUntil(runTick(env, controller.scheduledTime));
+    // The Clock's alarm normally dispatches on the minute; this tick catches
+    // anything it missed and keeps the alarm pointed at the next due run.
+    ctx.waitUntil(
+      (async () => {
+        try {
+          await runTick(env, controller.scheduledTime);
+          if (new Date(controller.scheduledTime).getUTCMinutes() === 0) await pruneRuns(env, Date.now());
+        } finally {
+          await armClock(env);
+        }
+      })(),
+    );
   },
 } satisfies ExportedHandler<Env>;

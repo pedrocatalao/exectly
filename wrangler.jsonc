@@ -13,7 +13,9 @@
 			"/webhooks/*"
 		]
 	},
-	// One trigger, every minute. Each tick dispatches whatever is due.
+	// One trigger, every minute. Cloudflare starts it a fixed number of seconds
+	// into the minute, so the Clock's alarm does the on-the-minute dispatching
+	// and each tick picks up whatever is still due (see src/clock.ts).
 	"triggers": {
 		"crons": [
 			"* * * * *"
@@ -36,11 +38,18 @@
 		"GITHUB_CLIENT_ID": "Iv23liYsnTV2SL7AVzQn"
 	},
 	// Serve the Worker on the domain (Cloudflare creates the DNS record).
-	// Live run updates for open tabs (SQLite-backed, so it runs on the free plan).
+	// Live run updates for open tabs, and the Clock that dispatches on the
+	// minute (both SQLite-backed, so they run on the free plan).
 	"durable_objects": {
-		"bindings": [{ "name": "LIVE", "class_name": "LiveHub" }]
+		"bindings": [
+			{ "name": "LIVE", "class_name": "LiveHub" },
+			{ "name": "CLOCK", "class_name": "Clock" }
+		]
 	},
-	"migrations": [{ "tag": "v1", "new_sqlite_classes": ["LiveHub"] }],
+	"migrations": [
+		{ "tag": "v1", "new_sqlite_classes": ["LiveHub"] },
+		{ "tag": "v2", "new_sqlite_classes": ["Clock"] }
+	],
 	// Local dev: without this, wrangler dev rewrites the Origin header to the
 	// route's host (exectly.dev), and the API's same-origin check refuses
 	// every POST, PATCH and DELETE made from http://localhost:8787.

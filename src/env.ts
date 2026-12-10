@@ -1,3 +1,4 @@
+import type { Clock } from './clock.ts';
 import type { LiveHub } from './live.ts';
 
 export interface Env {
@@ -5,6 +6,8 @@ export interface Env {
   ASSETS: Fetcher;
   /** One LiveHub per GitHub account: pushes run changes to open tabs. */
   LIVE: DurableObjectNamespace<LiveHub>;
+  /** A single Clock whose alarm dispatches schedules on the minute. */
+  CLOCK: DurableObjectNamespace<Clock>;
 
   /** Public origin of this Worker, e.g. https://exectly.example.workers.dev */
   APP_URL: string;

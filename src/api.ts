@@ -3,7 +3,7 @@
 import { type Access, type RepoAccess, findRepo, getAccess, reposKey, requireWrite } from './access.ts';
 import { type Session, getSession } from './auth.ts';
 import { CronError, describeCron, isValidTimeZone, nextRun, nextRuns, parseCron } from './cron.ts';
-import { type Dispatchable, dispatchSchedule, recordRuns } from './dispatcher.ts';
+import { type Dispatchable, armClock, dispatchSchedule, recordRuns } from './dispatcher.ts';
 import type { Env } from './env.ts';
 import { GitHubError, dispatchWorkflow, gh, installationToken } from './github.ts';
 import { HttpError, decodeBase64Utf8, encodeBase64Utf8, json } from './util.ts';
@@ -476,6 +476,7 @@ async function createSchedule(req: Request, env: Env, session: Session, access: 
       now,
     )
     .first<{ id: number }>();
+  if (next !== null) await armClock(env);
   return getSchedule(env, access, row!.id).then((r) => new Response(r.body, { status: 201, headers: r.headers }));
 }
 
@@ -507,6 +508,7 @@ async function updateSchedule(req: Request, env: Env, access: Access, id: number
   )
     .bind(cron, timezone, ref, inputs, enabled ? 1 : 0, next, resumed ? 1 : 0, enabled ? 1 : 0, now, id)
     .run();
+  if (next !== s.next_run_at) await armClock(env);
   return getSchedule(env, access, id);
 }
 
