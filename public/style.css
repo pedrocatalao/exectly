@@ -400,3 +400,10 @@ td a.name + .pill { margin-left: 0.4rem; vertical-align: 0.1em; }
 .tag { display: inline-block; padding: 0.05rem 0.45rem; border: 1px solid var(--border); border-radius: 6px; background: var(--surface-2); color: var(--text); font: 600 0.74rem/1.5 var(--mono); white-space: nowrap; }
 .tag.exectly { border-color: color-mix(in srgb, var(--accent) 35%, transparent); background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent); }
 .contents { display: contents; }
+.section-title { display: flex; align-items: center; gap: 0.75rem; }
+.progress { display: inline-flex; align-items: center; gap: 0.45rem; color: var(--muted); font-size: 0.8rem; font-variant-numeric: tabular-nums; white-space: nowrap; opacity: 0; transition: opacity 0.3s ease; }
+.progress.on { opacity: 1; }
+.progress .bar { width: 3.5rem; height: 4px; border-radius: 999px; background: var(--surface-2); overflow: hidden; }
+.progress .bar i { display: block; width: 0; height: 100%; border-radius: inherit; background: var(--accent); transition: width 0.4s ease; }
+.section-head.first { margin-top: 0; }
+.shown-count { font-weight: 650; }

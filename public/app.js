@@ -381,7 +381,7 @@ async function renderOverview(seq, login, status, force = false) {
   const tbody = h('tbody', {});
   const table = activityTable(tbody);
   const activity = h('div', {}, h('div', { class: 'loading' }, 'Loading runs…'));
-  const progress = h('span', { class: 'muted small' });
+  const progress = progressMeter();
   const filterHref = (k) => sectionHref('overview', login) + (k !== 'all' ? `?status=${k}` : '');
   const refresh = h('button', { class: 'btn', type: 'button', onclick: () => renderOverview(++renderSeq, login, status, true) }, 'Refresh');
 
@@ -424,8 +424,8 @@ async function renderOverview(seq, login, status, force = false) {
     h(
       'div',
       { class: 'section-head' },
-      h('h2', {}, 'Activity'),
-      h('div', { class: 'chips filters' }, statusChips, h('span', { class: 'chip-sep', 'aria-hidden': 'true' }), toggles, progress),
+      h('div', { class: 'section-title' }, h('h2', {}, 'Activity'), progress),
+      h('div', { class: 'chips filters' }, statusChips, h('span', { class: 'chip-sep', 'aria-hidden': 'true' }), toggles),
     ),
     activity,
   );
@@ -443,7 +443,7 @@ async function renderOverview(seq, login, status, force = false) {
     running.replaceChildren(
       now.length
         ? h('ul', { class: 'live-list' }, now.map(({ repo, run }) => h('li', {}, ghRunPill(run), h('div', {}, h('a', { class: 'name', href: run.html_url, target: '_blank', rel: 'noopener' }, run.name || run.title), h('span', { class: 'sub' }, repo.full_name)), h('span', { class: 'muted small' }, when(run.started_at || run.created_at)))))
-        : h('p', { class: 'muted' }, progress.textContent ? 'Loading…' : 'Nothing running.'),
+        : h('p', { class: 'muted' }, progress.busy ? 'Loading…' : 'Nothing running.'),
     );
     const byName = repoByName();
     const failedDispatches = status === 'all' || status === 'failed'
@@ -456,7 +456,7 @@ async function renderOverview(seq, login, status, force = false) {
     banner.replaceChildren(errors.size ? h('div', { class: 'banner warn' }, `Could not read ${errors.size} ${errors.size === 1 ? 'repository' : 'repositories'}: ${firstError}`) : '');
     if (!rows.length) {
       tbody.replaceChildren();
-      return activity.replaceChildren(banner, h('p', { class: 'muted' }, progress.textContent ? 'Loading runs…' : 'No runs match.'));
+      return activity.replaceChildren(banner, h('p', { class: 'muted' }, progress.busy ? 'Loading runs…' : 'No runs match.'));
     }
     if (!activity.contains(table)) {
       activity.replaceChildren(banner, table);
@@ -744,11 +744,30 @@ async function fetchActions(repo, refresh) {
  * Calls onData(repo, data, err) right away for every repo with saved data,
  * then again as stale (or, with force, all) repos come back from the server.
  */
+/** "3/12 repos" with a thin bar that fills as they load; it fades away when they're all in. */
+function progressMeter() {
+  const count = h('span', { class: 'count' });
+  const fill = h('i');
+  const el = h('span', { class: 'progress', 'aria-live': 'polite' }, count, h('span', { class: 'bar', 'aria-hidden': 'true' }, fill));
+  let hide;
+  el.set = (done, total) => {
+    clearTimeout(hide);
+    el.busy = done < total;
+    if (!total) return el.classList.remove('on');
+    count.textContent = `${done}/${total} repos`;
+    el.title = `Updating ${done} of ${total} repositories`;
+    fill.style.width = `${Math.round((done / total) * 100)}%`;
+    el.classList.add('on');
+    if (!el.busy) hide = setTimeout(() => el.classList.remove('on'), 700);
+  };
+  return el;
+}
+
 async function loadOverview(repos, { force = false, progress, alive }, onData) {
   const hits = repos.map((r) => [r, cachedActions(r)]);
   const todo = hits.filter(([, hit]) => force || !hit || Date.now() - hit.at >= ACTIONS_TTL_MS).map(([r]) => r);
   let done = 0;
-  const show = () => (progress.textContent = done < todo.length ? `Updating ${done} of ${todo.length} repositories…` : '');
+  const show = () => progress.set(done, todo.length);
   show();
   for (const [r, hit] of hits) if (hit) onData(r, hit.data, null);
   await eachLimited(todo, LOAD_CONCURRENCY, (r) => fetchActions(r, force), (repo, data, err) => {
@@ -1051,28 +1070,55 @@ async function renderWorkflows(seq, login, show, force = false) {
   if (!state.repos) shell(where, h('div', { class: 'loading' }, 'Loading…'));
   const [, { schedules }] = await Promise.all([loadRepos(), api('/schedules' + (acct ? `?account_id=${acct.id}` : ''))]);
   if (seq !== renderSeq) return;
-  const onlyScheduled = show === 'scheduled';
   const scheduleFor = new Map(schedules.map((s) => [s.workflow_id, s]));
   const schedulesIn = (repoId) => schedules.filter((s) => s.repo_id === repoId);
   const { repos: all } = reposFor(login);
-  const filters = applyRepoFilters(all);
-  const repos = onlyScheduled ? filters.shown.filter((r) => schedulesIn(r.id).length) : filters.shown;
+  let filters = applyRepoFilters(all);
+  const onlyScheduled = () => show === 'scheduled';
+  const visible = () => (onlyScheduled() ? filters.shown.filter((r) => schedulesIn(r.id).length) : filters.shown);
 
   const note = h('p', { class: 'muted small' });
-  const progress = h('span', { class: 'muted small' });
+  const progress = progressMeter();
   const showHref = (k) => '#/workflows' + (login || k ? '?' + new URLSearchParams({ ...(login ? { account: login } : {}), ...(k ? { show: k } : {}) }) : '');
   const refresh = h('button', { class: 'btn', type: 'button', onclick: () => renderWorkflows(++renderSeq, login, show, true) }, 'Refresh');
   const tbody = h('tbody', {});
-  const table = h(
-    'table',
-    {},
-    h('thead', {}, h('tr', {}, h('th', {}, 'Workflow'), h('th', {}, 'Schedule'), h('th', {}, 'Last run'), h('th', {}, ''))),
-    tbody,
+  const tableWrap = h(
+    'div',
+    { class: 'table-wrap sticky-head' },
+    h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Workflow'), h('th', {}, 'Schedule'), h('th', {}, 'Last run'), h('th', {}, ''))), tbody),
   );
   const problems = h('div', {});
-  const empty = onlyScheduled
-    ? h('div', { class: 'card empty' }, h('p', { class: 'muted' }, 'Nothing is scheduled here yet. Click ', h('strong', {}, 'Schedule'), ' next to a workflow under ', h('a', { href: showHref('') }, 'All'), '.'))
-    : noReposCard(all);
+  const body = h('div', {});
+  const shownCount = h('span', { class: 'shown-count' });
+
+  // The filters only change which rows show: nothing is loaded again (but a
+  // repository shown for the first time), and the rows animate in and out.
+  const scheduledCount = h('span', { class: 'count' });
+  const countScheduled = () => (scheduledCount.textContent = String(schedules.filter((s) => filters.shown.some((r) => r.id === s.repo_id)).length));
+  const showChips = [
+    ['', 'All'],
+    ['scheduled', 'Scheduled', scheduledCount],
+  ].map(([k, label, extra]) =>
+    h('a', { class: `chip${(show || '') === k ? ' on' : ''}`, href: showHref(k), 'data-show': k, onclick: (ev) => {
+      if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.button) return;
+      ev.preventDefault();
+      if ((show || '') === k) return;
+      show = k;
+      history.replaceState(null, '', showHref(k));
+      for (const c of showChips) c.classList.toggle('on', c.dataset.show === k);
+      changed();
+    } }, label, extra),
+  );
+  const toggles = h('span', { class: 'contents' });
+  const drawToggles = () => toggles.replaceChildren(...repoFilterToggles(filters, () => {
+    filters = applyRepoFilters(all);
+    drawToggles();
+    countScheduled();
+    changed();
+  }));
+  drawToggles();
+  countScheduled();
+
   shell(
     where,
     h(
@@ -1083,49 +1129,87 @@ async function renderWorkflows(seq, login, show, force = false) {
     ),
     h(
       'div',
-      { class: 'chips filters' },
-      h('a', { class: `chip${onlyScheduled ? '' : ' on'}`, href: showHref('') }, 'All'),
-      h('a', { class: `chip${onlyScheduled ? ' on' : ''}`, href: showHref('scheduled') }, 'Scheduled', h('span', { class: 'count' }, String(schedules.filter((s) => filters.shown.some((r) => r.id === s.repo_id)).length))),
-      h('span', { class: 'chip-sep', 'aria-hidden': 'true' }),
-      repoFilterToggles(filters),
-      progress,
+      { class: 'section-head first' },
+      h('div', { class: 'section-title' }, shownCount, progress),
+      h('div', { class: 'chips filters' }, showChips, h('span', { class: 'chip-sep', 'aria-hidden': 'true' }), toggles),
     ),
     problems,
-    repos.length ? h('div', { class: 'table-wrap sticky-head' }, table) : empty,
+    body,
     note,
   );
 
-  // Rows per repo, drawn in repo order. Until GitHub answers, a repo shows only its schedules.
-  const rowsFor = new Map(repos.map((r) => [r.id, schedulesIn(r.id).map((s) => scheduledOnlyRow(r, s, 'loading…'))]));
+  // GitHub's answer per repo. Until it comes, a repo shows only its schedules.
+  const dataFor = new Map();
   const errors = new Map();
-  const noWorkflows = new Set();
-  const draw = () => {
-    tbody.replaceChildren(...repos.flatMap((r) => rowsFor.get(r.id)));
-    const first = errors.values().next().value;
-    problems.replaceChildren(errors.size ? h('div', { class: 'banner warn' }, `Could not read ${errors.size} ${errors.size === 1 ? 'repository' : 'repositories'}: ${first}`) : '');
-    note.textContent = noWorkflows.size ? `${noWorkflows.size} ${noWorkflows.size === 1 ? 'repository has' : 'repositories have'} no workflows.` : '';
+  const keyed = (tr, key) => ((tr.dataset.key = key), tr);
+  // Built rows per repo, kept until its data or the Scheduled filter changes, so
+  // an update elsewhere doesn't rebuild (and unfocus) every row.
+  const built = new Map();
+  const rowsOf = (repo) => {
+    const data = dataFor.get(repo.id);
+    const hit = built.get(repo.id);
+    if (hit && hit.data === data && hit.only === onlyScheduled()) return hit.rows;
+    const rows = buildRows(repo, data);
+    built.set(repo.id, { data, only: onlyScheduled(), rows });
+    return rows;
   };
-  draw();
+  const buildRows = (repo, data) => {
+    if (!data) return schedulesIn(repo.id).map((s) => keyed(scheduledOnlyRow(repo, s, 'loading…'), `s-${s.id}`));
+    const known = new Set(data.workflows.map((w) => w.id));
+    const workflows = onlyScheduled() ? data.workflows.filter((w) => scheduleFor.has(w.id)) : data.workflows;
+    // A schedule whose workflow GitHub no longer lists (deleted or renamed) stays reachable.
+    const orphans = schedulesIn(repo.id).filter((s) => !known.has(s.workflow_id));
+    return [
+      ...workflows.map((w) => keyed(workflowRow(repo, w, scheduleFor.get(w.id)), `w-${w.id}`)),
+      ...orphans.map((s) => keyed(scheduledOnlyRow(repo, s, 'GitHub no longer lists this workflow'), `s-${s.id}`)),
+    ];
+  };
+  const draw = (animate = false) => {
+    const repos = visible();
+    let rows = [];
+    if (!repos.length) {
+      tbody.replaceChildren();
+      body.replaceChildren(
+        onlyScheduled()
+          ? h('div', { class: 'card empty' }, h('p', { class: 'muted' }, 'Nothing is scheduled here yet. Click ', h('strong', {}, 'Schedule'), ' next to a workflow under ', h('a', { href: showHref('') }, 'All'), '.'))
+          : noReposCard(all),
+      );
+    } else {
+      if (!body.contains(tableWrap)) {
+        body.replaceChildren(tableWrap);
+        animate = false;
+      }
+      rows = repos.flatMap(rowsOf);
+      syncRows(tbody, rows, animate);
+    }
+    const n = repos.length ? rows.length : 0;
+    shownCount.textContent = n ? `${n} ${n === 1 ? 'workflow' : 'workflows'}` : '';
+    const shownErrors = repos.filter((r) => errors.has(r.id));
+    problems.replaceChildren(shownErrors.length ? h('div', { class: 'banner warn' }, `Could not read ${shownErrors.length} ${shownErrors.length === 1 ? 'repository' : 'repositories'}: ${errors.get(shownErrors[0].id)}`) : '');
+    const none = repos.filter((r) => dataFor.get(r.id)?.workflows.length === 0).length;
+    note.textContent = none ? `${none} ${none === 1 ? 'repository has' : 'repositories have'} no workflows.` : '';
+  };
 
   const onData = (repo, data, err) => {
     if (seq !== renderSeq) return;
-    if (err) {
-      // Keep what was shown from the last visit; just say it's not current.
-      errors.set(repo.id, `${repo.full_name}: ${err.message}`);
-      return draw();
+    // On an error, keep what was shown from the last visit; just say it's not current.
+    if (err) errors.set(repo.id, `${repo.full_name}: ${err.message}`);
+    else {
+      errors.delete(repo.id);
+      dataFor.set(repo.id, data);
     }
-    errors.delete(repo.id);
-    const known = new Set(data.workflows.map((w) => w.id));
-    const workflows = onlyScheduled ? data.workflows.filter((w) => scheduleFor.has(w.id)) : data.workflows;
-    // A schedule whose workflow GitHub no longer lists (deleted or renamed) stays reachable.
-    const orphans = schedulesIn(repo.id).filter((s) => !known.has(s.workflow_id));
-    rowsFor.set(repo.id, [...workflows.map((w) => workflowRow(repo, w, scheduleFor.get(w.id))), ...orphans.map((s) => scheduledOnlyRow(repo, s, 'GitHub no longer lists this workflow'))]);
-    if (data.workflows.length) noWorkflows.delete(repo.id);
-    else noWorkflows.add(repo.id);
     draw();
   };
-  goLive(seq, repos, onData);
-  await loadOverview(repos, { force, progress, alive: () => seq === renderSeq }, onData);
+  const changed = () => {
+    const repos = visible();
+    const unloaded = repos.filter((r) => !dataFor.has(r.id) && !errors.has(r.id));
+    goLive(seq, repos, onData);
+    draw(true);
+    if (unloaded.length) loadOverview(unloaded, { progress, alive: () => seq === renderSeq }, onData);
+  };
+  draw();
+  goLive(seq, visible(), onData);
+  await loadOverview(visible(), { force, progress, alive: () => seq === renderSeq }, onData);
 }
 
 /** What the Schedule column says: Exectly's schedule, GitHub's own cron, or nothing. */
