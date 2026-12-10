@@ -630,21 +630,29 @@ function statTiles(s) {
   );
 }
 
-function enabledSwitch(s) {
-  const input = h('input', { type: 'checkbox', checked: s.enabled, disabled: !s.can_write, 'aria-label': s.enabled ? 'Pause' : 'Resume' });
-  input.addEventListener('change', async () => {
-    input.disabled = true;
+/** Exectly's schedule on or off: a push button with a LED. */
+function enabledButton(s) {
+  const btn = h(
+    'button',
+    { class: 'btn small led-btn', type: 'button', 'aria-pressed': String(s.enabled), disabled: !s.can_write, title: s.can_write ? (s.enabled ? 'On: click to pause this schedule' : 'Off: click to resume this schedule') : 'You need write access' },
+    h('span', { class: 'led', 'aria-hidden': 'true' }),
+    s.enabled ? 'On' : 'Off',
+  );
+  btn.addEventListener('click', async () => {
+    const enabled = !s.enabled;
+    btn.disabled = true;
+    btn.setAttribute('aria-pressed', String(enabled)); // the LED answers right away
     try {
-      await api(`/schedules/${s.id}`, { method: 'PATCH', body: { enabled: input.checked } });
-      toast(input.checked ? 'Resumed' : 'Paused');
+      await api(`/schedules/${s.id}`, { method: 'PATCH', body: { enabled } });
+      toast(enabled ? 'Resumed' : 'Paused');
       route();
     } catch (e) {
-      input.checked = !input.checked;
-      input.disabled = false;
+      btn.setAttribute('aria-pressed', String(s.enabled));
+      btn.disabled = false;
       toast(e.message, 'bad');
     }
   });
-  return h('label', { class: 'switch', title: s.can_write ? (s.enabled ? 'Pause' : 'Resume') : 'You need write access' }, input, h('span'));
+  return btn;
 }
 
 function runsTable(runs, withWorkflow) {
@@ -1218,7 +1226,6 @@ function scheduleCell(w, sched, canRun) {
     return h(
       'div',
       { class: 'sched-cell' },
-      enabledSwitch(sched),
       h(
         'div',
         {},
@@ -1273,25 +1280,29 @@ function workflowRow(repo, w, sched) {
     ),
     h('td', {}, scheduleCell(w, sched, canRun)),
     h('td', {}, ghRunPill(w.last_run), w.last_run && h('span', { class: 'sub' }, when(w.last_run.created_at), ` · ${eventLabel(w.last_run.event)}`)),
-    h(
-      'td',
-      { class: 'row-actions' },
-      canRun && h('button', { class: 'btn small', type: 'button', onclick: () => withDispatch(repo, w, 'Run now', (wf) => openRunDialog(repo, wf)) }, 'Run now'),
-      canRun && !sched &&
+    rowActions(
+      sched && enabledButton(sched),
+      canRun && h('button', { class: 'btn small', type: 'button', title: 'Start it now, on a branch you pick', onclick: () => withDispatch(repo, w, 'Run now', (wf) => openRunDialog(repo, wf)) }, 'Run now'),
+      (canRun && !sched &&
         h('a', {
           class: 'btn small',
-          title: ghCron ? `Prefilled with this workflow's GitHub cron (${ghCron}, UTC)` : 'Run it on a schedule',
           href: newScheduleHref(repo, w, ghCron),
           onclick: (ev) => {
             if (w.dispatchable) return;
             ev.preventDefault();
             withDispatch(repo, w, 'Schedule', () => (location.hash = newScheduleHref(repo, w, ghCron)));
           },
-        }, ghCron ? 'Move cron here' : 'Schedule'),
-      canEdit && w.dispatchable && sched && w.crons.length > 0 &&
-        h('button', { class: 'btn small', type: 'button', title: 'Take the schedule: trigger out of the workflow file', onclick: () => openEditDialog(repo, w, 'remove_schedule') }, 'Remove GitHub cron'),
+          title: ghCron ? `Schedule it on Exectly, prefilled with its GitHub cron (${ghCron}, UTC)` : 'Run it on a schedule',
+        }, ghCron ? 'Move cron' : 'Schedule')) ||
+      (canEdit && w.dispatchable && sched && w.crons.length > 0 &&
+        h('button', { class: 'btn small', type: 'button', title: 'Take GitHub’s schedule: trigger out of the workflow file, now that Exectly runs it', onclick: () => openEditDialog(repo, w, 'remove_schedule') }, 'Remove cron')),
     ),
   );
+}
+
+/** The row's buttons, each in its own slot so they line up from row to row. */
+function rowActions(...buttons) {
+  return h('td', { class: 'row-actions' }, h('div', { class: 'slots' }, buttons.map((b) => b || h('span'))));
 }
 
 /** A schedule shown before (or without) its workflow's details from GitHub. */
@@ -1302,7 +1313,7 @@ function scheduledOnlyRow(repo, s, why) {
     h('td', {}, h('a', { class: 'name', href: `#/s/${s.id}` }, s.workflow_name), h('span', { class: 'sub' }, `${repo.full_name} · ${why}`)),
     h('td', {}, scheduleCell(null, s, false)),
     h('td', {}, runPill(s.last_run)),
-    h('td', {}),
+    rowActions(enabledButton(s), null, null),
   );
 }
 
