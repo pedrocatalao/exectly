@@ -400,8 +400,8 @@ function emptySchedules() {
     h(
       'ol',
       {},
-      h('li', {}, 'Add ', h('code', {}, 'workflow_dispatch:'), ' under ', h('code', {}, 'on:'), ' in the workflow you want to run.'),
-      h('li', {}, 'Create a schedule for it here.'),
+      h('li', {}, 'On the ', h('a', { href: '#/workflows' }, 'Workflows'), ' page, click ', h('strong', {}, 'Schedule'), ' next to the workflow you want to run.'),
+      h('li', {}, 'If it has no ', h('code', {}, 'workflow_dispatch:'), ' trigger, Exectly offers to add it.'),
       h('li', {}, 'Optionally remove its ', h('code', {}, 'schedule:'), ' trigger, so it doesn’t run twice.'),
     ),
     h('div', {}, h('a', { class: 'btn primary', href: '#/new' }, 'New schedule')),
@@ -914,9 +914,10 @@ function workflowsTable(repo, workflows, scheduleFor) {
         {},
         workflows.map((w) => {
           const sched = scheduleFor.get(w.id);
-          const canRun = repo.can_write && w.dispatchable && w.state === 'active';
           // Readable files in .github/workflows that this person can push to.
           const canEdit = repo.can_write && w.state === 'active' && w.path.startsWith('.github/workflows/') && w.events.length > 0;
+          // Without workflow_dispatch, Run now and Schedule add it first (see withDispatch).
+          const canRun = repo.can_write && w.state === 'active' && (w.dispatchable || canEdit);
           const ghCron = w.crons.length ? w.crons[0] : null;
           const triggers = w.events.length
             ? h('div', { class: 'chips tight' }, w.events.map((e) => h('span', { class: 'tag', title: e === 'schedule' && w.crons.length ? `GitHub cron (UTC): ${w.crons.join(', ')}` : e }, eventLabel(e))))
@@ -930,7 +931,7 @@ function workflowsTable(repo, workflows, scheduleFor) {
               h('span', { class: 'sub' }, sched.description),
               w.crons.length > 0 && h('span', { class: 'sub warn-text', title: `GitHub cron (UTC): ${w.crons.join(', ')}` }, 'GitHub’s cron runs it too'),
             );
-          else if (!w.dispatchable) exectly = h('span', { class: 'muted small', title: 'Add workflow_dispatch: under on: in this workflow so it can be started from outside GitHub.' }, 'no workflow_dispatch');
+          else if (!w.dispatchable && !canRun) exectly = h('span', { class: 'muted small', title: 'It needs workflow_dispatch: under on: to be started from outside GitHub, and you can’t change this workflow file.' }, 'no workflow_dispatch');
           else exectly = h('span', { class: 'muted' }, '—');
           return h(
             'tr',
@@ -942,15 +943,18 @@ function workflowsTable(repo, workflows, scheduleFor) {
             h(
               'td',
               { class: 'row-actions' },
-              canRun && h('button', { class: 'btn small', type: 'button', onclick: () => openRunDialog(repo, w) }, 'Run'),
+              canRun && h('button', { class: 'btn small', type: 'button', onclick: () => withDispatch(repo, w, 'Run now', (wf) => openRunDialog(repo, wf)) }, 'Run now'),
               canRun && !sched &&
                 h('a', {
                   class: 'btn small',
                   title: ghCron ? `Prefilled with this workflow's GitHub cron (${ghCron}, UTC)` : 'Run it on a schedule',
-                  href: `#/new?repo=${repo.id}&workflow=${w.id}` + (ghCron ? `&cron=${encodeURIComponent(ghCron)}&tz=UTC` : ''),
+                  href: newScheduleHref(repo, w, ghCron),
+                  onclick: (ev) => {
+                    if (w.dispatchable) return;
+                    ev.preventDefault();
+                    withDispatch(repo, w, 'Schedule', () => (location.hash = newScheduleHref(repo, w, ghCron)));
+                  },
                 }, ghCron ? 'Move cron here' : 'Schedule'),
-              canEdit && !w.dispatchable &&
-                h('button', { class: 'btn small', type: 'button', title: 'Change the workflow file so Exectly can start it', onclick: () => openEditDialog(repo, w, 'add_dispatch') }, 'Add workflow_dispatch'),
               canEdit && w.dispatchable && sched && w.crons.length > 0 &&
                 h('button', { class: 'btn small', type: 'button', title: 'Take the schedule: trigger out of the workflow file', onclick: () => openEditDialog(repo, w, 'remove_schedule') }, 'Remove GitHub cron'),
             ),
@@ -993,6 +997,10 @@ function branchPicker(defaultBranch) {
 }
 
 /** Ask for ref and inputs, then dispatch the workflow once. */
+function newScheduleHref(repo, w, ghCron) {
+  return `#/new?repo=${repo.id}&workflow=${w.id}` + (ghCron ? `&cron=${encodeURIComponent(ghCron)}&tz=UTC` : '');
+}
+
 function openRunDialog(repo, w) {
   const refInput = branchPicker(repo.default_branch);
   refInput.load(repo.id);
@@ -1000,7 +1008,7 @@ function openRunDialog(repo, w) {
   const entries = Object.entries(w.inputs || {});
   if (entries.length) inputsBox.append(h('fieldset', {}, h('legend', {}, 'Inputs'), entries.map(([name, spec]) => inputField(name, spec))));
   const errorBox = h('span', { class: 'form-error', role: 'alert' });
-  const submit = h('button', { class: 'btn primary', type: 'submit' }, 'Run workflow');
+  const submit = h('button', { class: 'btn primary', type: 'submit' }, 'Run now');
   const dialog = h(
     'dialog',
     { class: 'dialog' },
@@ -1077,6 +1085,23 @@ function accountOf(repo) {
   return state.me.accounts.find((a) => a.id === repo.account_id);
 }
 
+/**
+ * Run now and Schedule need a workflow_dispatch trigger. A workflow without one
+ * gets it first (after asking), then the action carries on.
+ */
+function withDispatch(repo, w, action, then) {
+  if (w.dispatchable) return then(w);
+  openEditDialog(repo, w, 'add_dispatch', {
+    action,
+    text: {
+      title: 'First, let Exectly start this workflow',
+      intro: `${action} needs a workflow_dispatch trigger in this workflow, which it doesn’t have yet. This adds it; the workflow’s other triggers stay as they are.`,
+      note: 'It’s only needed this first time: once the change is on the default branch, Run now and Schedule work right away.',
+    },
+    then: () => then({ ...w, dispatchable: true, inputs: {} }),
+  });
+}
+
 const CHANGE_TEXT = {
   add_dispatch: {
     title: 'Add workflow_dispatch',
@@ -1090,13 +1115,18 @@ const CHANGE_TEXT = {
   },
 };
 
-/** Show the change to a workflow file as a diff, then commit it or open a pull request. */
-function openEditDialog(repo, w, change) {
-  const t = CHANGE_TEXT[change];
+/**
+ * Show the change to a workflow file as a diff, then commit it or open a pull
+ * request. With `next`, this is a first step before another action (Run now,
+ * Schedule): the text says why it's needed, and after a commit that action
+ * opens. A pull request can't be used until it's merged, so the flow stops there.
+ */
+function openEditDialog(repo, w, change, next) {
+  const t = next ? { ...CHANGE_TEXT[change], ...next.text } : CHANGE_TEXT[change];
   const where = h('p', { class: 'muted' }, repo.full_name + (w.path ? ` · ${w.path.replace('.github/workflows/', '')}` : ''));
   const body = h('div', {}, h('div', { class: 'loading small' }, 'Reading the file from GitHub…'));
   const errorBox = h('span', { class: 'form-error', role: 'alert' });
-  const submit = h('button', { class: 'btn primary', type: 'submit', disabled: true }, 'Save to GitHub');
+  const submit = h('button', { class: 'btn primary', type: 'submit', disabled: true }, next ? 'Save and continue' : 'Save to GitHub');
   const modeCommit = h('input', { type: 'radio', name: 'mode', value: 'commit', checked: true });
   const modePr = h('input', { type: 'radio', name: 'mode', value: 'pr' });
   let preview = null;
@@ -1114,9 +1144,14 @@ function openEditDialog(repo, w, change) {
           try {
             const r = await api(`/repos/${repo.id}/workflows/${w.id}/edit`, { method: 'POST', body: { change, mode: modePr.checked ? 'pr' : 'commit', base_sha: preview.sha } });
             dialog.close();
-            toast(r.mode === 'pr' ? (r.fell_back ? `${preview.branch} only takes pull requests, so one was opened` : 'Pull request opened') : t.done);
-            window.open(r.html_url, '_blank', 'noopener');
             refreshRepo(repo);
+            if (next && r.mode !== 'pr') {
+              toast(t.done);
+              return next.then();
+            }
+            const opened = r.fell_back ? `${preview.branch} only takes pull requests, so one was opened` : 'Pull request opened';
+            toast(r.mode === 'pr' ? (next ? `${opened}. ${next.action} works once it’s merged.` : opened) : t.done);
+            window.open(r.html_url, '_blank', 'noopener');
           } catch (e) {
             errorBox.textContent = e.message;
             submit.disabled = false;
@@ -1126,6 +1161,7 @@ function openEditDialog(repo, w, change) {
       h('h2', {}, t.title + (w.name ? ` · ${w.name}` : '')),
       where,
       h('p', {}, t.intro),
+      t.note && h('p', { class: 'muted' }, t.note),
       body,
       h('div', { class: 'form-foot' }, errorBox, h('button', { class: 'btn ghost', type: 'button', onclick: () => dialog.close() }, 'Cancel'), submit),
     ),
@@ -1383,9 +1419,9 @@ function scheduleForm({ schedule, account, prefill = {} } = {}) {
       wfSel.disabled = !workflows.length;
       wfHint.replaceChildren(
         workflows.length ? 'Only workflows with a workflow_dispatch trigger on the default branch are listed. ' : 'No workflow here has a workflow_dispatch trigger yet. ',
-        'To add one, use ',
-        h('a', { href: `#/workflows` }, 'Add workflow_dispatch'),
-        ' on the Workflows page.',
+        'For any other workflow, use Schedule on the ',
+        h('a', { href: `#/workflows` }, 'Workflows'),
+        ' page: Exectly adds the trigger first.',
       );
       if (selectId) renderInputs(values);
       return true;
