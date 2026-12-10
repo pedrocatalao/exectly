@@ -110,12 +110,7 @@ label.check { display: flex; align-items: center; gap: 0.5rem; margin-bottom: 1r
 .brand { display: flex; align-items: center; gap: 0.5rem; font-weight: 700; font-size: 1.05rem; color: var(--text); letter-spacing: -0.01em; }
 .brand:hover { text-decoration: none; }
 .logo { display: inline-flex; color: var(--accent); }
-.logo img { width: 28px; height: 28px; display: block; }
-.logo .on-dark { display: none; }
-@media (prefers-color-scheme: dark) {
-  .logo .on-light { display: none; }
-  .logo .on-dark { display: block; }
-}
+.logo img { width: 28px; height: 28px; display: block; border-radius: 50%; box-shadow: 0 0 0 1px var(--border); }
 .spacer { flex: 1; }
 .user { display: flex; align-items: center; gap: 0.45rem; color: var(--text); font-weight: 500; }
 .user img, .side img { width: 22px; height: 22px; border-radius: 50%; }

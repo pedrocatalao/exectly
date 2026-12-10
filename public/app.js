@@ -33,12 +33,7 @@ function h(tag, props, ...kids) {
 
 // The owl mark, in dark ink on light themes and white ink on dark ones.
 function logo() {
-  return h(
-    'span',
-    { class: 'logo' },
-    h('img', { class: 'on-light', src: '/logo-light.png', alt: '' }),
-    h('img', { class: 'on-dark', src: '/logo-dark.png', alt: '' }),
-  );
+  return h('span', { class: 'logo' }, h('img', { src: '/logo.png', alt: '' }));
 }
 
 function avatar(url, size = 44) {
