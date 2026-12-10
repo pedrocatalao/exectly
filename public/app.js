@@ -262,7 +262,7 @@ function shell(where, ...content) {
             a.login,
           ),
         ),
-        h('a', { class: 'add', href: me.install_url, target: '_blank', rel: 'noopener' }, '+ Add account'),
+        h('a', { class: 'add', href: me.install_url, target: '_blank', rel: 'noopener' }, '+ Add organization'),
       ),
       h('main', {}, permissionBanners(activeLogin), content),
     ),
