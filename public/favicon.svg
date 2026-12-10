@@ -1,12 +1,12 @@
 <!-- Exectly mark: the source for every icon. Rebuild them with branding/build-icons.py. -->
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
 <circle cx="256" cy="256" r="256" fill="#fff"/>
-<circle cx="314.0" cy="39.6" r="8" fill="#f0213f"/>
-<circle cx="368.0" cy="62.0" r="8" fill="#f0213f"/>
-<circle cx="414.4" cy="97.6" r="8" fill="#f0213f"/>
-<circle cx="450.0" cy="144.0" r="8" fill="#f0213f"/>
-<circle cx="472.4" cy="198.0" r="8" fill="#f0213f"/>
-<g transform="translate(256 360) scale(1.2) translate(-256 -360)">
+<circle cx="314.0" cy="39.6" r="10" fill="#f0213f"/>
+<circle cx="368.0" cy="62.0" r="10" fill="#f0213f"/>
+<circle cx="414.4" cy="97.6" r="10" fill="#f0213f"/>
+<circle cx="450.0" cy="144.0" r="10" fill="#f0213f"/>
+<circle cx="472.4" cy="198.0" r="10" fill="#f0213f"/>
+<g transform="translate(0 16) translate(256 360) scale(1.2) translate(-256 -360)">
 <path d="M146 112 Q200 150 256 150 Q312 150 366 112 C382 186 390 236 384 280 L128 280 C122 236 130 186 146 112 Z" fill="#18181c"/>
 <ellipse cx="256" cy="312" rx="122" ry="92" fill="#18181c"/>
 <path d="M148.5 278.4 Q117.7 304.0 132.0 356.0 Q185.9 357.6 203.5 321.6 Z" fill="#18181c"/>
