@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { generateKeyPairSync } from 'node:crypto';
 import { test } from 'node:test';
-import { appJwt, pemToPkcs8 } from '../src/github.ts';
+import { appJwt, dispatchWorkflow, pemToPkcs8 } from '../src/github.ts';
 import { b64urlDecode } from '../src/util.ts';
 
 for (const type of ['pkcs1', 'pkcs8'] as const) {
@@ -34,3 +34,21 @@ for (const type of ['pkcs1', 'pkcs8'] as const) {
     assert.ok(ok);
   });
 }
+
+test('dispatch asks for the API version that returns the run id, and reads it', async () => {
+  const realFetch = globalThis.fetch;
+  let sent: { url: string; headers: Record<string, string>; body: string } | null = null;
+  globalThis.fetch = (async (url: string, init: RequestInit) => {
+    sent = { url, headers: init.headers as Record<string, string>, body: String(init.body) };
+    return new Response(JSON.stringify({ workflow_run_id: 42, run_url: 'https://api.github.com/x', html_url: 'https://github.com/o/r/actions/runs/42' }), { status: 200 });
+  }) as typeof fetch;
+  try {
+    const r = await dispatchWorkflow('t', 'o', 'r', 7, 'main', { a: '1' });
+    assert.deepEqual(r, { status: 200, error: null, runId: 42, htmlUrl: 'https://github.com/o/r/actions/runs/42' });
+    assert.equal(sent!.url, 'https://api.github.com/repos/o/r/actions/workflows/7/dispatches');
+    assert.equal(sent!.headers['x-github-api-version'], '2026-03-10');
+    assert.deepEqual(JSON.parse(sent!.body), { ref: 'main', inputs: { a: '1' } });
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});

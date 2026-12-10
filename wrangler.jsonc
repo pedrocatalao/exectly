@@ -60,10 +60,14 @@
 		"host": "localhost:8787",
 		"upstream_protocol": "http"
 	},
-	// exectly.dev was the old domain: the Worker redirects it to APP_URL.
+	// www.exectly.at and exectly.dev (the old domain) redirect to APP_URL.
 	"routes": [
 		{
 			"pattern": "exectly.at",
+			"custom_domain": true
+		},
+		{
+			"pattern": "www.exectly.at",
 			"custom_domain": true
 		},
 		{

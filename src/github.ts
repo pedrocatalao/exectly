@@ -12,11 +12,14 @@ export class GitHubError extends Error {
   }
 }
 
-export function ghFetch(token: string, method: string, path: string, body?: unknown): Promise<Response> {
+/** The REST API version every call asks for, unless it names another. */
+const API_VERSION = '2022-11-28';
+
+export function ghFetch(token: string, method: string, path: string, body?: unknown, apiVersion = API_VERSION): Promise<Response> {
   const headers: Record<string, string> = {
     authorization: `Bearer ${token}`,
     accept: 'application/vnd.github+json',
-    'x-github-api-version': '2022-11-28',
+    'x-github-api-version': apiVersion,
     'user-agent': USER_AGENT,
   };
   if (body !== undefined) headers['content-type'] = 'application/json';
@@ -148,9 +151,16 @@ export interface DispatchResult {
 }
 
 /**
+ * The dispatch call asks for this newer API version: under it GitHub answers
+ * 200 with { workflow_run_id, run_url, html_url }, and the run id is what lets
+ * the workflow_run webhooks update our runs table. Under 2022-11-28 it answers
+ * 204 with no body, so runs stayed "queued" with no link.
+ */
+const DISPATCH_API_VERSION = '2026-03-10';
+
+/**
  * POST /repos/{owner}/{repo}/actions/workflows/{id}/dispatches.
- * GitHub answers 200 with { workflow_run_id, run_url, html_url }; older
- * servers answer 204 with no body. Both count as success.
+ * A 204 with no body (should GitHub ever answer that) still counts as success.
  */
 export async function dispatchWorkflow(
   token: string,
@@ -162,7 +172,7 @@ export async function dispatchWorkflow(
 ): Promise<DispatchResult> {
   try {
     const path = `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/actions/workflows/${workflowId}/dispatches`;
-    const res = await ghFetch(token, 'POST', path, { ref, inputs });
+    const res = await ghFetch(token, 'POST', path, { ref, inputs }, DISPATCH_API_VERSION);
     if (!res.ok) return { status: res.status, error: await errorMessage(res), runId: null, htmlUrl: null };
     if (res.status === 204) return { status: 204, error: null, runId: null, htmlUrl: null };
     const j = (await res.json().catch(() => ({}))) as { workflow_run_id?: number; html_url?: string };

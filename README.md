@@ -1,6 +1,6 @@
 # Exectly.at
 
-**Cron for GitHub Actions that runs on time.**
+**Execute your GitHub workflows exactly at the time you set.**
 
 GitHub's `on: schedule` is best-effort: under load, runs start hours late or never start. Exectly is a small Cloudflare Worker that starts your workflows on the minute through `workflow_dispatch`, which GitHub runs right away. It comes with a web UI, "Sign in with GitHub", and per-organization dashboards. It fits in Cloudflare's free plan.
 

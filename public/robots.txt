@@ -1,0 +1,10 @@
+# Exectly.at: search engines and AI assistants are welcome to read and cite
+# the public pages. The app itself (behind sign-in) is not for crawling.
+User-agent: *
+Content-Signal: search=yes, ai-input=yes, ai-train=yes
+Allow: /
+Disallow: /api/
+Disallow: /auth/
+Disallow: /webhooks/
+
+Sitemap: https://exectly.at/sitemap.xml

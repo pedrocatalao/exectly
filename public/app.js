@@ -151,10 +151,50 @@ async function boot() {
   } catch {
     state.me = null;
   }
+  rememberSignedIn(Boolean(state.me));
   route();
   connectLive();
 }
 window.addEventListener('hashchange', () => route());
+
+// The footer's star count, straight from GitHub's public API (60 requests an
+// hour per visitor, so it's kept for the browser session). While the repo is
+// private GitHub answers 404 and the count stays hidden.
+const REPO_API = 'https://api.github.com/repos/pedrocatalao/exectly';
+async function showStars() {
+  const el = document.querySelector('.site-footer .stars');
+  if (!el) return;
+  let stars = null;
+  try {
+    stars = JSON.parse(sessionStorage.getItem('exectly.stars') || 'null');
+  } catch {
+    // no storage: ask GitHub
+  }
+  if (stars === null) {
+    try {
+      const res = await fetch(REPO_API, { headers: { accept: 'application/vnd.github+json' } });
+      if (!res.ok) return;
+      stars = (await res.json()).stargazers_count;
+      if (typeof stars !== 'number') return;
+      sessionStorage.setItem('exectly.stars', JSON.stringify(stars));
+    } catch {
+      return;
+    }
+  }
+  el.textContent = `★ ${stars.toLocaleString('en')}`;
+  el.hidden = false;
+}
+showStars();
+
+/** index.html reads this before drawing, to skip the landing page for people who are signed in. */
+function rememberSignedIn(yes) {
+  try {
+    if (yes) localStorage.setItem('exectly.signedIn', '1');
+    else localStorage.removeItem('exectly.signedIn');
+  } catch {
+    // storage unavailable: the landing page may flash before the app
+  }
+}
 
 // Access is asked again every minute while the page is visible, and when the
 // tab comes back after a minute or more (e.g. from installing the App in
@@ -272,33 +312,15 @@ function shell(where, ...content) {
 
 // ---------- signed out ----------
 
+// The landing page is plain HTML in index.html, so search engines and AI
+// crawlers read it without running this script. It's kept here to show again
+// whenever nobody is signed in.
+const landing = app.querySelector('.landing');
+
 function renderSignedOut() {
-  app.replaceChildren(
-    h(
-      'div',
-      { class: 'hero' },
-      h('div', { class: 'hero-logo' }, logo()),
-      h('h1', {}, 'Exectly.at'),
-      h('p', { class: 'lead' }, 'Cron for GitHub Actions that runs on time.'),
-      h(
-        'p',
-        { class: 'sub' },
-        'GitHub’s ',
-        h('code', {}, 'on: schedule'),
-        ' can run hours late, or not at all. Exectly starts your workflows through ',
-        h('code', {}, 'workflow_dispatch'),
-        ' on the minute you asked for.',
-      ),
-      h('a', { class: 'btn primary big', href: '/auth/login' }, 'Sign in with GitHub'),
-      h(
-        'ul',
-        { class: 'points' },
-        h('li', {}, h('strong', {}, 'On the minute. '), 'A Cloudflare cron ticks every minute and dispatches whatever is due.'),
-        h('li', {}, h('strong', {}, 'Your org, as on GitHub. '), 'See the schedules of every repo you can open; change them where you can push.'),
-        h('li', {}, h('strong', {}, 'Nothing to paste. '), 'A GitHub App with Actions access, only on the repositories you pick.'),
-      ),
-    ),
-  );
+  rememberSignedIn(false);
+  document.documentElement.classList.remove('signed-in');
+  if (landing) app.replaceChildren(landing);
 }
 
 // ---------- dashboard ----------
@@ -1250,6 +1272,13 @@ async function renderRuns(seq, login, status, force = false) {
   if (seq === renderSeq) draw();
 }
 
+/** Who started a run. Bots come as "name[bot]"; like GitHub, show the name with a bot tag. */
+function actorLabel(login) {
+  if (!login) return '—';
+  const bot = /^(.+)\[bot\]$/.exec(login);
+  return bot ? h('span', { class: 'actor' }, bot[1], h('span', { class: 'bot-tag' }, 'bot')) : login;
+}
+
 function ghRunsTable(rows) {
   return h(
     'div',
@@ -1271,7 +1300,7 @@ function ghRunsTable(rows) {
             h('td', {}, r.branch ? h('code', {}, r.branch) : '—'),
             h('td', { class: 'num' }, when(r.started_at || r.created_at)),
             h('td', { class: 'num' }, duration(r)),
-            h('td', { class: 'muted' }, r.actor || '—'),
+            h('td', { class: 'muted' }, actorLabel(r.actor)),
           ),
         ),
       ),
