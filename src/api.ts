@@ -103,6 +103,7 @@ function me(env: Env, session: Session, access: Access): Response {
     accounts: access.accounts,
     repos_key: reposKey(access),
     install_url: `https://github.com/apps/${env.GITHUB_APP_SLUG}/installations/new`,
+    bot_login: `${env.GITHUB_APP_SLUG}[bot]`,
     // GitHub's webhooks only reach a public URL; locally the page polls instead.
     push: env.APP_URL.startsWith('https://'),
   });

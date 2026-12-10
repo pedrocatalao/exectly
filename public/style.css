@@ -395,4 +395,7 @@ td a.name + .pill { margin-left: 0.4rem; vertical-align: 0.1em; }
 .table-wrap.sticky-head .sched-cell > div { min-width: 0; }
 .good-text { color: var(--good); }
 .trigger { white-space: nowrap; }
-.trigger .sub { display: block; font-size: 0.82rem; }
+.trigger .sub { display: block; margin-top: 0.2rem; font-size: 0.82rem; }
+.tag { display: inline-block; padding: 0.05rem 0.45rem; border: 1px solid var(--border); border-radius: 6px; background: var(--surface-2); color: var(--text); font: 600 0.74rem/1.5 var(--mono); white-space: nowrap; }
+.tag.exectly { border-color: color-mix(in srgb, var(--accent) 35%, transparent); background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent); }
+.contents { display: contents; }

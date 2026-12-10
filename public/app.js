@@ -363,8 +363,8 @@ async function renderOverview(seq, login, status, force = false) {
   ]);
   if (seq !== renderSeq) return;
   const { repos: allRepos } = reposFor(login);
-  const filters = applyRepoFilters(allRepos);
-  const repos = filters.shown;
+  let filters = applyRepoFilters(allRepos);
+  let repos = filters.shown;
 
   // Exectly's record of each run it started, by GitHub run id: that's where the delay is.
   const ourRun = new Map(ours.filter((r) => r.workflow_run_id).map((r) => [r.workflow_run_id, r]));
@@ -372,10 +372,40 @@ async function renderOverview(seq, login, status, force = false) {
   const refused = ours.filter((r) => r.error);
 
   const running = h('div', {}, h('div', { class: 'loading small' }, 'Loading…'));
+  const banner = h('div', {});
+  const tbody = h('tbody', {});
+  const table = activityTable(tbody);
   const activity = h('div', {}, h('div', { class: 'loading' }, 'Loading runs…'));
   const progress = h('span', { class: 'muted small' });
   const filterHref = (k) => sectionHref('overview', login) + (k !== 'all' ? `?status=${k}` : '');
   const refresh = h('button', { class: 'btn', type: 'button', onclick: () => renderOverview(++renderSeq, login, status, true) }, 'Refresh');
+
+  // The filters only change which rows show: nothing is loaded again (but a
+  // repository shown for the first time), and the rows animate in and out.
+  const statusChips = RUN_FILTERS.map(([k, label]) =>
+    h('a', { class: `chip${k === status ? ' on' : ''}`, href: filterHref(k), 'data-status': k, onclick: (ev) => {
+      if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.button) return;
+      ev.preventDefault();
+      if (k === status) return;
+      status = k;
+      history.replaceState(null, '', filterHref(k));
+      for (const c of statusChips) c.classList.toggle('on', c.dataset.status === k);
+      draw(true);
+    } }, label),
+  );
+  const toggles = h('span', { class: 'contents' });
+  const drawToggles = () => toggles.replaceChildren(...repoFilterToggles(filters, onToggle));
+  const onToggle = () => {
+    filters = applyRepoFilters(allRepos);
+    repos = filters.shown;
+    drawToggles();
+    const unloaded = repos.filter((r) => !runsByRepo.has(r.id) && !errors.has(r.id));
+    goLive(seq, repos, onData);
+    draw(true);
+    if (unloaded.length) loadOverview(unloaded, { progress, alive: () => seq === renderSeq }, onData).then(() => seq === renderSeq && draw());
+  };
+  drawToggles();
+
   shell(
     where,
     h('div', { class: 'page-head' }, h('div', {}, h('h1', {}, acct ? acct.login : 'Overview'), h('div', { class: 'muted' }, 'What’s next, what’s running, and what ran.')), refresh),
@@ -390,41 +420,44 @@ async function renderOverview(seq, login, status, force = false) {
       'div',
       { class: 'section-head' },
       h('h2', {}, 'Activity'),
-      h(
-        'div',
-        { class: 'chips filters' },
-        RUN_FILTERS.map(([k, label]) => h('a', { class: `chip${k === status ? ' on' : ''}`, href: filterHref(k) }, label)),
-        h('span', { class: 'chip-sep', 'aria-hidden': 'true' }),
-        repoFilterToggles(filters),
-        progress,
-      ),
+      h('div', { class: 'chips filters' }, statusChips, h('span', { class: 'chip-sep', 'aria-hidden': 'true' }), toggles, progress),
     ),
-    repos.length ? activity : noReposCard(allRepos),
+    activity,
   );
-  if (!repos.length) return running.replaceChildren(h('p', { class: 'muted' }, 'Nothing running.'));
 
-  const repoByName = new Map(repos.map((r) => [r.full_name, r]));
+  const repoByName = () => new Map(repos.map((r) => [r.full_name, r]));
   const runsByRepo = new Map();
   const errors = new Map();
-  const draw = () => {
-    const all = [...runsByRepo.entries()].flatMap(([id, runs]) => runs.map((run) => ({ repo: repos.find((r) => r.id === id), run, ours: ourRun.get(run.id) })));
+  const draw = (animate = false) => {
+    if (!repos.length) {
+      running.replaceChildren(h('p', { class: 'muted' }, 'Nothing running.'));
+      return activity.replaceChildren(noReposCard(allRepos));
+    }
+    const all = repos.flatMap((repo) => (runsByRepo.get(repo.id) || []).map((run) => ({ repo, run, ours: ourRun.get(run.id) })));
     const now = all.filter((x) => x.run.status !== 'completed').sort((a, b) => b.run.created_at - a.run.created_at);
     running.replaceChildren(
       now.length
         ? h('ul', { class: 'live-list' }, now.map(({ repo, run }) => h('li', {}, ghRunPill(run), h('div', {}, h('a', { class: 'name', href: run.html_url, target: '_blank', rel: 'noopener' }, run.name || run.title), h('span', { class: 'sub' }, repo.full_name)), h('span', { class: 'muted small' }, when(run.started_at || run.created_at)))))
         : h('p', { class: 'muted' }, progress.textContent ? 'Loading…' : 'Nothing running.'),
     );
+    const byName = repoByName();
     const failedDispatches = status === 'all' || status === 'failed'
-      ? refused.filter((r) => repoByName.has(`${r.owner}/${r.repo}`)).map((r) => ({ repo: repoByName.get(`${r.owner}/${r.repo}`), refused: r, at: r.dispatched_at }))
+      ? refused.filter((r) => byName.has(`${r.owner}/${r.repo}`)).map((r) => ({ repo: byName.get(`${r.owner}/${r.repo}`), refused: r, at: r.dispatched_at }))
       : [];
     const rows = [...all.filter((x) => runMatches(x.run, status)).map((x) => ({ ...x, at: x.run.created_at })), ...failedDispatches]
       .sort((a, b) => b.at - a.at)
       .slice(0, 100);
     const firstError = errors.values().next().value;
-    activity.replaceChildren(
-      errors.size ? h('div', { class: 'banner warn' }, `Could not read ${errors.size} ${errors.size === 1 ? 'repository' : 'repositories'}: ${firstError}`) : '',
-      rows.length ? activityTable(rows) : h('p', { class: 'muted' }, progress.textContent ? 'Loading runs…' : 'No runs match.'),
-    );
+    banner.replaceChildren(errors.size ? h('div', { class: 'banner warn' }, `Could not read ${errors.size} ${errors.size === 1 ? 'repository' : 'repositories'}: ${firstError}`) : '');
+    if (!rows.length) {
+      tbody.replaceChildren();
+      return activity.replaceChildren(banner, h('p', { class: 'muted' }, progress.textContent ? 'Loading runs…' : 'No runs match.'));
+    }
+    if (!activity.contains(table)) {
+      activity.replaceChildren(banner, table);
+      animate = false;
+    }
+    syncRows(tbody, rows.map(activityRow), animate);
   };
   const onData = (repo, data, err) => {
     if (seq !== renderSeq) return;
@@ -436,9 +469,41 @@ async function renderOverview(seq, login, status, force = false) {
     }
     draw();
   };
+  if (!repos.length) return draw();
   goLive(seq, repos, onData);
   await loadOverview(repos, { force, progress, alive: () => seq === renderSeq }, onData);
   if (seq === renderSeq) draw();
+}
+
+/**
+ * Puts these rows (each with a data-key) in the table body. Animated, rows that
+ * go fade out, the ones that stay slide to where they now are, and new ones
+ * fade in; without animation they're just swapped.
+ */
+async function syncRows(tbody, rows, animate) {
+  const gen = (tbody._gen = (tbody._gen || 0) + 1);
+  const motion = animate && !matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const old = new Map([...tbody.children].map((tr) => [tr.dataset.key, tr]));
+  const keys = new Set(rows.map((tr) => tr.dataset.key));
+  const leaving = [...old].filter(([k]) => !keys.has(k)).map(([, tr]) => tr);
+  if (motion && leaving.length) {
+    await Promise.all(leaving.map((tr) => tr.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 140, easing: 'ease-in', fill: 'forwards' }).finished.catch(() => {})));
+    if (gen !== tbody._gen) return; // a newer update took over
+  }
+  const before = new Map();
+  if (motion) for (const [k, tr] of old) if (keys.has(k)) before.set(k, tr.getBoundingClientRect().top);
+  tbody.replaceChildren(...rows);
+  if (!motion) return;
+  let entering = 0;
+  for (const tr of rows) {
+    const top = before.get(tr.dataset.key);
+    if (top == null) {
+      tr.animate([{ opacity: 0, transform: 'translateY(-6px)' }, { opacity: 1, transform: 'none' }], { duration: 220, delay: Math.min(entering++, 15) * 14, easing: 'ease-out', fill: 'backwards' });
+      continue;
+    }
+    const dy = top - tr.getBoundingClientRect().top;
+    if (Math.abs(dy) > 0.5) tr.animate([{ transform: `translateY(${dy}px)` }, { transform: 'none' }], { duration: 280, easing: 'cubic-bezier(0.2, 0.7, 0.2, 1)' });
+  }
 }
 
 /** The next runs due, soonest first. */
@@ -477,50 +542,52 @@ function lateness(ms, exact) {
   return h('span', { class: 'warn-text' }, `${lateBy(ms)} late`);
 }
 
-function triggerCell(r, ours) {
-  if (ours?.kind === 'schedule') return trigger(h('span', { class: 'exectly-tag' }, 'Exectly schedule'), lateness(ours.dispatched_at - ours.scheduled_for, true));
-  if (ours) return trigger(h('span', { class: 'exectly-tag' }, 'Run now (Exectly)'), actorLabel(r.actor));
-  // GitHub credits its own cron runs to whoever last edited the cron, so the lateness says more.
-  if (r.event === 'schedule') return trigger('GitHub cron', lateness(r.late_ms, false));
-  return trigger(eventLabel(r.event), actorLabel(r.actor));
+/** What started a run, as a small tag. Only Exectly's schedules are coloured. */
+function tag(name, kind) {
+  return h('span', { class: `tag${kind ? ' ' + kind : ''}` }, name);
 }
 
-/** Recent runs across repos. Rows are { repo, run, ours } from GitHub, or { repo, refused } for a dispatch GitHub refused. */
-function activityTable(rows) {
+function triggerCell(r, ours) {
+  if (ours?.kind === 'schedule') return trigger(tag('Exectly.at', 'exectly'), lateness(ours.dispatched_at - ours.scheduled_for, true));
+  if (ours) return trigger(tag('Run now'), actorLabel(r.actor));
+  // Schedules dispatch as the App's bot (Run now uses the person's own login), so a
+  // dispatch by the bot is a schedule even where Exectly has no record of it.
+  if (r.event === 'workflow_dispatch' && r.actor === state.me.bot_login) return trigger(tag('Exectly.at', 'exectly'), null);
+  // GitHub credits its own cron runs to whoever last edited the cron, so the lateness says more.
+  if (r.event === 'schedule') return trigger(tag('GitHub cron'), lateness(r.late_ms, false));
+  return trigger(tag(eventLabel(r.event)), actorLabel(r.actor));
+}
+
+/** Recent runs across repos, in this table body (see activityRow). */
+function activityTable(tbody) {
   return h(
     'div',
     { class: 'table-wrap' },
-    h(
-      'table',
-      {},
-      h('thead', {}, h('tr', {}, h('th', {}, 'Result'), h('th', {}, 'Workflow'), h('th', {}, 'Trigger'), h('th', {}, 'Started'), h('th', {}, 'Took'))),
-      h(
-        'tbody',
-        {},
-        rows.map(({ repo, run: r, ours, refused }) =>
-          refused
-            ? h(
-                'tr',
-                {},
-                h('td', {}, pill('bad', 'dispatch failed', refused.error)),
-                h('td', {}, h('a', { class: 'name', href: `#/s/${refused.schedule_id}` }, refused.workflow_name), h('span', { class: 'sub' }, `${repo.full_name} · ${refused.error}`)),
-                h('td', {}, trigger(h('span', { class: 'exectly-tag' }, refused.kind === 'manual' ? 'Run now (Exectly)' : 'Exectly schedule'), h('span', { class: 'bad-text' }, 'not started'))),
-                h('td', { class: 'num' }, when(refused.dispatched_at)),
-                h('td', { class: 'num' }, '—'),
-              )
-            : h(
-                'tr',
-                {},
-                h('td', {}, ghRunPill(r)),
-                h('td', {}, h('a', { class: 'name', href: r.html_url, target: '_blank', rel: 'noopener' }, r.name || r.title), h('span', { class: 'sub' }, `${repo.full_name} · #${r.number}` + (r.branch ? ` · ${r.branch}` : ''))),
-                h('td', {}, triggerCell(r, ours)),
-                h('td', { class: 'num' }, when(r.started_at || r.created_at)),
-                h('td', { class: 'num' }, duration(r)),
-              ),
-        ),
-      ),
-    ),
+    h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Result'), h('th', {}, 'Workflow'), h('th', {}, 'Trigger'), h('th', {}, 'Started'), h('th', {}, 'Took'))), tbody),
   );
+}
+
+/** One row: { repo, run, ours } from GitHub, or { repo, refused } for a dispatch GitHub refused. */
+function activityRow({ repo, run: r, ours, refused }) {
+  return refused
+    ? h(
+        'tr',
+        { 'data-key': `refused-${refused.id}` },
+        h('td', {}, pill('bad', 'dispatch failed', refused.error)),
+        h('td', {}, h('a', { class: 'name', href: `#/s/${refused.schedule_id}` }, refused.workflow_name), h('span', { class: 'sub' }, `${repo.full_name} · ${refused.error}`)),
+        h('td', {}, trigger(refused.kind === 'manual' ? tag('Run now') : tag('Exectly.at', 'exectly'), h('span', { class: 'bad-text' }, 'not started'))),
+        h('td', { class: 'num' }, when(refused.dispatched_at)),
+        h('td', { class: 'num' }, '—'),
+      )
+    : h(
+        'tr',
+        { 'data-key': `run-${r.id}` },
+        h('td', {}, ghRunPill(r)),
+        h('td', {}, h('a', { class: 'name', href: r.html_url, target: '_blank', rel: 'noopener' }, r.name || r.title), h('span', { class: 'sub' }, `${repo.full_name} · #${r.number}` + (r.branch ? ` · ${r.branch}` : ''))),
+        h('td', {}, triggerCell(r, ours)),
+        h('td', { class: 'num' }, when(r.started_at || r.created_at)),
+        h('td', { class: 'num' }, duration(r)),
+      );
 }
 
 function onboarding() {
@@ -887,7 +954,7 @@ function applyRepoFilters(repos) {
   return { shown, hidden, on };
 }
 
-function repoFilterToggles({ hidden, on }) {
+function repoFilterToggles({ hidden, on }, onChange = route) {
   return REPO_FILTERS.map((f) =>
     h(
       'button',
@@ -902,7 +969,7 @@ function repoFilterToggles({ hidden, on }) {
           } catch {
             // not remembered, still applied below
           }
-          route();
+          onChange();
         },
       },
       f.label,
