@@ -13,6 +13,12 @@ export default {
   async fetch(req, env, _ctx): Promise<Response> {
     const url = new URL(req.url);
     const { pathname } = url;
+    // Other hosts (the old exectly.dev) move to APP_URL. Webhooks are still
+    // served wherever they arrive: GitHub doesn't follow redirects.
+    const home = new URL(env.APP_URL);
+    if (url.host !== home.host && !pathname.startsWith('/webhooks/')) {
+      return Response.redirect(new URL(pathname + url.search, home).toString(), 301);
+    }
     try {
       if (pathname.startsWith('/api/')) return await handleApi(req, env, url);
       if (pathname === '/auth/login') return await login(req, env);

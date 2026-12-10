@@ -194,7 +194,7 @@ async function withRepo(data: Record<string, unknown>, repo: RepoAccess): Promis
 
 /**
  * Run a workflow once, now. It's dispatched with the person's own token, so
- * GitHub shows them as who started it; exectly-dev[bot] means a schedule.
+ * GitHub shows them as who started it; exectly-at[bot] means a schedule.
  */
 async function dispatchNow(req: Request, env: Env, session: Session, access: Access, repoId: number, workflowId: number): Promise<Response> {
   const repo = findRepo(access, repoId);

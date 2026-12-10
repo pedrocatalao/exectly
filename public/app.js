@@ -233,7 +233,7 @@ function shell(where, ...content) {
     h(
       'header',
       { class: 'top' },
-      h('a', { class: 'brand', href: '#/' }, logo(), 'Exectly'),
+      h('a', { class: 'brand', href: '#/' }, logo(), 'Exectly.at'),
       h('div', { class: 'spacer' }),
       h(
         'a',
@@ -278,7 +278,7 @@ function renderSignedOut() {
       'div',
       { class: 'hero' },
       h('div', { class: 'hero-logo' }, logo()),
-      h('h1', {}, 'Exectly'),
+      h('h1', {}, 'Exectly.at'),
       h('p', { class: 'lead' }, 'Cron for GitHub Actions that runs on time.'),
       h(
         'p',
@@ -339,7 +339,7 @@ function onboarding() {
   return h(
     'div',
     { class: 'card empty' },
-    h('h1', {}, 'Install Exectly on GitHub'),
+    h('h1', {}, 'Install Exectly.at on GitHub'),
     h('p', { class: 'muted' }, 'Pick your account or an organization, and the repositories whose workflows you want to schedule.'),
     h('a', { class: 'btn primary', href: state.me.install_url, target: '_blank', rel: 'noopener' }, 'Install the App'),
     h('p', { class: 'hint' }, 'Back here afterwards? ', h('a', { href: '#/', onclick: refreshAccess }, 'Reload your accounts'), '.'),

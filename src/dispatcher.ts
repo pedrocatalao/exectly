@@ -108,7 +108,7 @@ async function dispatchDue(env: Env, rows: Dispatchable[], now: number): Promise
 
 /**
  * Dispatch a schedule's workflow. Without `userToken` it goes out as the App
- * (GitHub shows exectly-dev[bot]); "Run now" passes the person's own token so
+ * (GitHub shows exectly-at[bot]); "Run now" passes the person's own token so
  * GitHub shows who started it.
  */
 export async function dispatchSchedule(env: Env, s: Dispatchable, userToken?: string): Promise<DispatchResult & { dispatchedAt: number }> {

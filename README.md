@@ -1,4 +1,4 @@
-# Exectly
+# Exectly.at
 
 **Cron for GitHub Actions that runs on time.**
 
@@ -17,14 +17,14 @@ GitHub ── workflow_run webhook ──► Worker ── D1: run status/conclu
 Browser ── UI + JSON API ──► Worker ── GitHub (what can this user see?)
 ```
 
-- **On the minute:** Cloudflare starts a Worker's `* * * * *` cron at a fixed second of its own choosing (about 21 seconds past the minute for exectly.dev), so dispatching from the cron alone made every run about 20 seconds late. A single Durable Object, the Clock, keeps an alarm set for the next due schedule instead. Alarms fire within milliseconds of their time, so a run due at 09:00 is dispatched at 09:00:00. The cron still runs every minute: it dispatches anything the alarm missed and re-arms it.
+- **On the minute:** Cloudflare starts a Worker's `* * * * *` cron at a fixed second of its own choosing (about 21 seconds past the minute for exectly.at), so dispatching from the cron alone made every run about 20 seconds late. A single Durable Object, the Clock, keeps an alarm set for the next due schedule instead. Alarms fire within milliseconds of their time, so a run due at 09:00 is dispatched at 09:00:00. The cron still runs every minute: it dispatches anything the alarm missed and re-arms it.
 - **A GitHub App** with Actions, Contents, Workflows and Pull requests read & write, installed on the accounts and repos you pick. The Worker signs a JWT with the App's private key and swaps it for a short-lived installation token for each dispatch. Nobody pastes a token anywhere.
 - **Organizations are GitHub's.** An organization in Exectly is the GitHub account (org or user) the App is installed on, under the same name. Access is checked against GitHub when you sign in, and every minute while an Exectly page is open; changes show up on the page without a reload:
   - If you can read a repo on GitHub, you see its schedules and runs.
   - If you can push to it, you can create, edit, pause or delete them.
   - People who leave the org on GitHub lose access here too.
 - **Sign-in uses the App's user authorization.** The user token is kept encrypted (AES-GCM) in the session row. It is used to ask GitHub what you can access, for changes to workflow files, and when you start a run by hand (**Run**, **Run now**). Those commits, pull requests and runs are yours, and GitHub applies your rights and the branch's rules. Scheduled dispatches never use it: they go out as the App.
-- **Telling runs apart on GitHub:** every run Exectly starts is a `workflow_dispatch`, which GitHub lists as "Manually run by …". Scheduled runs show **exectly-dev[bot]** (your App's bot); runs someone started by hand from Exectly show that person, like runs started on GitHub itself.
+- **Telling runs apart on GitHub:** every run Exectly starts is a `workflow_dispatch`, which GitHub lists as "Manually run by …". Scheduled runs show **exectly-at[bot]** (your App's bot); runs someone started by hand from Exectly show that person, like runs started on GitHub itself.
 - **Run results:** each dispatch records how late it was. When the run finishes, the `workflow_run` webhook adds success or failure, duration and a link.
 - **Every workflow, every run:** the Workflows page lists all workflows in the installed repos with their triggers and last run, live from GitHub (cached 30 seconds per repo). You can run any `workflow_dispatch` workflow once from there, or turn its GitHub `on: schedule` into an Exectly schedule. The Runs page shows recent runs across all repos, whatever started them.
 - **Live updates:** GitHub's `workflow_run` webhooks (queued, running, finished) are passed on to open Exectly tabs over a WebSocket, so a run's status changes on screen a second or two after GitHub reports it. One Durable Object per GitHub account holds the connections and sends each change only to people who can see that repo; connections re-check access every 30 minutes. While connected, the page still asks GitHub once a minute for active runs, in case a webhook went missing. Without a connection (or locally, where webhooks can't arrive) it asks every 3 seconds while a run is queued or just started, then every 10 seconds.

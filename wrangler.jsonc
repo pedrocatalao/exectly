@@ -3,11 +3,13 @@
 	"name": "exectly",
 	"main": "src/index.ts",
 	"compatibility_date": "2026-12-01",
-	// The UI is static files; the Worker only runs first for its own routes.
+	// The UI is static files; the Worker only runs first for its own routes, and
+	// for "/" so it can send other hosts (the old domain) to APP_URL.
 	"assets": {
 		"directory": "./public",
 		"binding": "ASSETS",
 		"run_worker_first": [
+			"/",
 			"/api/*",
 			"/auth/*",
 			"/webhooks/*"
@@ -33,8 +35,8 @@
 	// Secrets (set with `wrangler secret put`): GITHUB_CLIENT_SECRET,
 	// GITHUB_APP_PRIVATE_KEY, GITHUB_WEBHOOK_SECRET, SESSION_SECRET.
 	"vars": {
-		"APP_URL": "https://exectly.dev",
-		"GITHUB_APP_SLUG": "exectly-dev",
+		"APP_URL": "https://exectly.at",
+		"GITHUB_APP_SLUG": "exectly-at",
 		"GITHUB_CLIENT_ID": "Iv23liYsnTV2SL7AVzQn"
 	},
 	// Serve the Worker on the domain (Cloudflare creates the DNS record).
@@ -51,14 +53,19 @@
 		{ "tag": "v2", "new_sqlite_classes": ["Clock"] }
 	],
 	// Local dev: without this, wrangler dev rewrites the Origin header to the
-	// route's host (exectly.dev), and the API's same-origin check refuses
+	// route's host (exectly.at), and the API's same-origin check refuses
 	// every POST, PATCH and DELETE made from http://localhost:8787.
 	"dev": {
 		"port": 8787,
 		"host": "localhost:8787",
 		"upstream_protocol": "http"
 	},
+	// exectly.dev was the old domain: the Worker redirects it to APP_URL.
 	"routes": [
+		{
+			"pattern": "exectly.at",
+			"custom_domain": true
+		},
 		{
 			"pattern": "exectly.dev",
 			"custom_domain": true
