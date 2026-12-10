@@ -250,10 +250,23 @@ document.addEventListener('visibilitychange', () => {
 
 // ---------- layout ----------
 
+// Line icons (24×24, drawn with the text colour).
+const ICONS = {
+  schedules: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
+  workflows: '<rect x="3.5" y="4" width="7" height="6" rx="1.5"/><rect x="13.5" y="14" width="7" height="6" rx="1.5"/><path d="M7 10v3a3 3 0 0 0 3 3h3.5"/>',
+  runs: '<path d="M3 12h4l2.5-6 5 12 2.5-6h4"/>',
+  all: '<rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/>',
+};
+function icon(name) {
+  const el = h('span', { class: 'nav-icon', 'aria-hidden': 'true' });
+  el.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${ICONS[name]}</svg>`;
+  return el;
+}
+
 const SECTIONS = [
-  ['schedules', 'Schedules', '◷'],
-  ['workflows', 'Workflows', '▶'],
-  ['runs', 'Runs', '≡'],
+  ['schedules', 'Schedules'],
+  ['workflows', 'Workflows'],
+  ['runs', 'Runs'],
 ];
 
 /** Link to a section, for all organizations (login null) or one. */
@@ -289,11 +302,11 @@ function shell(where, ...content) {
       h(
         'nav',
         { class: 'side', 'aria-label': 'Navigation' },
-        SECTIONS.map(([key, label, icon]) =>
-          h('a', { href: sectionHref(key, activeLogin), class: section === key ? 'active' : '' }, h('span', { class: 'all-icon' }, icon), label),
+        SECTIONS.map(([key, label]) =>
+          h('a', { href: sectionHref(key, activeLogin), class: section === key ? 'active' : '' }, icon(key), label),
         ),
         h('div', { class: 'side-title' }, 'Organizations'),
-        h('a', { href: sectionHref(section, null), class: activeLogin === null ? 'current' : '' }, h('span', { class: 'all-icon' }, '✱'), 'All'),
+        h('a', { href: sectionHref(section, null), class: activeLogin === null ? 'current' : '' }, icon('all'), 'All'),
         me.accounts.map((a) =>
           h(
             'a',
