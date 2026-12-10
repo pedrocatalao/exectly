@@ -20,6 +20,7 @@
   --radius: 14px;
   --shadow: 0 1px 2px rgb(0 0 0 / 0.04), 0 4px 16px -6px rgb(0 0 0 / 0.08);
   --glass: color-mix(in srgb, var(--surface) 78%, transparent);
+  --top-h: 61px; /* the sticky top bar's height */
   --mono: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace;
   color-scheme: light;
 }
@@ -62,10 +63,10 @@ body {
   position: relative;
   isolation: isolate;
 }
-/* The landing's glow, behind every page. */
+/* The landing's glow, behind every page. Fixed, so it stays put while the page scrolls. */
 body::before {
   content: '';
-  position: absolute;
+  position: fixed;
   inset: 0 0 auto;
   height: 620px;
   z-index: -1;
@@ -143,7 +144,7 @@ label.check { display: flex; align-items: center; gap: 0.5rem; margin-bottom: 1r
 .top form { margin: 0; }
 
 .layout { display: grid; grid-template-columns: 220px minmax(0, 1fr); max-width: 1200px; margin: 0 auto; }
-.side { padding: 1.5rem 0.75rem; display: flex; flex-direction: column; gap: 2px; position: sticky; top: 61px; align-self: start; }
+.side { padding: 1.5rem 0.75rem; display: flex; flex-direction: column; gap: 2px; position: sticky; top: var(--top-h); align-self: start; }
 .side-title { font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); font-weight: 650; padding: 0 0.6rem 0.4rem; }
 .side a { display: flex; align-items: center; gap: 0.6rem; padding: 0.45rem 0.65rem; border-radius: 9px; color: var(--muted); font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; position: relative; }
 .side a:hover { background: color-mix(in srgb, var(--surface-2) 70%, transparent); color: var(--text); text-decoration: none; }
@@ -321,7 +322,8 @@ a.chip { text-decoration: none; }
 .chip.toggle::before { content: ''; width: 0.55rem; height: 0.55rem; border-radius: 50%; border: 1.5px solid currentColor; box-sizing: border-box; }
 .chip.toggle.on { color: var(--text); }
 .chip.toggle.on::before { background: var(--accent); border-color: var(--accent); }
-.chip .count { font-size: 0.75rem; opacity: 0.8; }
+.chip .count { font-size: 0.75rem; opacity: 0.8; margin-left: 0.35rem; }
+.chip.toggle .count { margin-left: 0; }
 .chip-sep { width: 1px; align-self: stretch; background: var(--border); margin: 0 0.2rem; }
 
 /* ---- run dialog ---- */
@@ -340,3 +342,54 @@ fieldset.modes legend { font-weight: 600; margin-bottom: 0.35rem; }
 .banner.perm > div { flex: 1 1 18rem; }
 .banner.perm .btn { flex: none; }
 .dialog h2 { margin: 0 0 0.25rem; }
+
+/* ---- overview ---- */
+.overview-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.75rem; }
+@media (max-width: 900px) { .overview-grid { grid-template-columns: 1fr; } }
+.panel { background: var(--glass); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); padding: 1rem 1.1rem 0.6rem; min-width: 0; }
+.panel h2 { margin: 0 0 0.4rem; font-size: 0.74rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); font-weight: 650; }
+.panel > p { margin: 0.3rem 0 0.6rem; }
+.next-list, .live-list { list-style: none; margin: 0; padding: 0; }
+.next-list li, .live-list li { display: grid; align-items: center; gap: 0.75rem; padding: 0.55rem 0; border-top: 1px solid var(--border); min-width: 0; }
+.next-list li:first-child, .live-list li:first-child { border-top: 0; }
+.next-list li { grid-template-columns: 3.6rem minmax(0, 1fr) auto; }
+.live-list li { grid-template-columns: auto minmax(0, 1fr) auto; }
+.next-list .name, .live-list .name { font-weight: 600; color: var(--text); }
+.next-list .sub, .live-list .sub { display: block; font-size: 0.82rem; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.next-time { font-weight: 750; font-size: 1.05rem; font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
+.next-time small { display: block; font-size: 0.72rem; font-weight: 550; color: var(--muted); letter-spacing: 0; }
+.next-in { color: var(--brand); font-weight: 650; font-size: 0.85rem; white-space: nowrap; }
+.section-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem 1rem; flex-wrap: wrap; margin: 2rem 0 0.75rem; }
+.section-head h2 { margin: 0; }
+.section-head .chips.filters { margin: 0; }
+.exectly-tag { color: var(--brand); font-weight: 650; white-space: nowrap; }
+.bad-text { color: var(--bad); }
+
+/* ---- workflows: one flat table ---- */
+td .sub .repo-link { color: inherit; }
+td .sub .repo-link:hover { color: var(--text); }
+.sched-cell { display: flex; align-items: flex-start; gap: 0.65rem; }
+.sched-cell .switch { margin-top: 2px; }
+.sched-link { color: var(--text); font-weight: 600; }
+/* One header for the whole table, kept in view while scrolling (wide screens; narrow ones scroll the table sideways). */
+@media (min-width: 900px) {
+  .table-wrap.sticky-head { overflow: visible; }
+  .table-wrap.sticky-head thead th {
+    position: sticky; top: var(--top-h); z-index: 2;
+    background: color-mix(in srgb, var(--bg) 85%, transparent);
+    backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+  }
+  .table-wrap.sticky-head thead th:first-child { border-top-left-radius: var(--radius); }
+  .table-wrap.sticky-head thead th:last-child { border-top-right-radius: var(--radius); }
+}
+td a.name + .pill { margin-left: 0.4rem; vertical-align: 0.1em; }
+/* Fixed columns, one line per detail (cut with … when too long), so rows stay even. */
+.table-wrap.sticky-head table { table-layout: fixed; min-width: 760px; }
+.table-wrap.sticky-head th:nth-child(2) { width: 30%; }
+.table-wrap.sticky-head th:nth-child(3) { width: 9.5rem; }
+.table-wrap.sticky-head th:nth-child(4) { width: 15.5rem; }
+.table-wrap.sticky-head td:not(.row-actions) { overflow: hidden; }
+.table-wrap.sticky-head td .sub,
+.table-wrap.sticky-head .sched-link { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.table-wrap.sticky-head td a.name { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+.table-wrap.sticky-head .sched-cell > div { min-width: 0; }

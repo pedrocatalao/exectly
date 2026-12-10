@@ -1,10 +1,9 @@
 'use strict';
 
 // Exectly UI: plain DOM, no build step. Routes live in the hash:
-//   #/            all schedules        #/a/<login>  one organization's schedules
-//   #/new         new schedule         #/s/<id>     one schedule
-//   #/workflows   every workflow       #/runs       every recent run
-// (?account=<login> narrows the last two to one organization)
+//   #/            overview: what's next, running and recent   #/a/<login>  the same, one organization
+//   #/workflows   every workflow, each row naming its repo     (?account=<login> for one organization)
+//   #/new         new schedule                                 #/s/<id>     one schedule
 
 const app = document.getElementById('app');
 // actions: repo id → { data, at }, the live workflows and runs from GitHub.
@@ -127,11 +126,10 @@ function route(opts) {
   let m;
   const run = (p) => p.catch((e) => seq === renderSeq && e.message !== 'Signed out' && showError(e));
   if (path === '/new') return run(renderNew(seq, params));
-  if (path === '/workflows') return run(renderWorkflows(seq, params.get('account')));
-  if (path === '/runs') return run(renderRuns(seq, params.get('account'), params.get('status')));
+  if (path === '/workflows') return run(renderWorkflows(seq, params.get('account'), params.get('show')));
   if ((m = /^\/s\/(\d+)$/.exec(path))) return run(renderSchedule(seq, Number(m[1])));
-  if ((m = /^\/a\/([^/]+)$/.exec(path))) return run(renderDashboard(seq, decodeURIComponent(m[1])));
-  return run(renderDashboard(seq, null));
+  if ((m = /^\/a\/([^/]+)$/.exec(path))) return run(renderOverview(seq, decodeURIComponent(m[1]), params.get('status')));
+  return run(renderOverview(seq, null, params.get('status')));
 }
 
 function showError(e) {
@@ -252,9 +250,8 @@ document.addEventListener('visibilitychange', () => {
 
 // Line icons (24×24, drawn with the text colour).
 const ICONS = {
-  schedules: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
+  overview: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
   workflows: '<rect x="3.5" y="4" width="7" height="6" rx="1.5"/><rect x="13.5" y="14" width="7" height="6" rx="1.5"/><path d="M7 10v3a3 3 0 0 0 3 3h3.5"/>',
-  runs: '<path d="M3 12h4l2.5-6 5 12 2.5-6h4"/>',
   all: '<rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/>',
 };
 function icon(name) {
@@ -264,20 +261,19 @@ function icon(name) {
 }
 
 const SECTIONS = [
-  ['schedules', 'Schedules'],
+  ['overview', 'Overview'],
   ['workflows', 'Workflows'],
-  ['runs', 'Runs'],
 ];
 
 /** Link to a section, for all organizations (login null) or one. */
 function sectionHref(section, login) {
-  if (section === 'schedules') return login ? `#/a/${encodeURIComponent(login)}` : '#/';
+  if (section === 'overview') return login ? `#/a/${encodeURIComponent(login)}` : '#/';
   return `#/${section}` + (login ? `?account=${encodeURIComponent(login)}` : '');
 }
 
-/** Page frame. `where` is { login, section }; a bare string or null means a schedules page. */
+/** Page frame. `where` is { login, section }; a bare string or null means a page under Workflows. */
 function shell(where, ...content) {
-  const { login: activeLogin = null, section = 'schedules' } = where && typeof where === 'object' ? where : { login: where };
+  const { login: activeLogin = null, section = 'workflows' } = where && typeof where === 'object' ? where : { login: where };
   const quiet = quietSeq === renderSeq && app.querySelector('main');
   if (quiet && content.length === 1 && content[0]?.classList?.contains('loading')) return;
   const me = state.me;
@@ -336,37 +332,170 @@ function renderSignedOut() {
   if (landing) app.replaceChildren(landing);
 }
 
-// ---------- dashboard ----------
+// ---------- overview ----------
 
-async function renderDashboard(seq, login) {
+/**
+ * What's happening: the numbers, the next runs due, what's running now, and
+ * everything that ran lately (from GitHub, with Exectly's own delay where
+ * Exectly started it).
+ */
+async function renderOverview(seq, login, status, force = false) {
+  status = status || 'all';
+  const where = { login, section: 'overview' };
   const acct = login ? state.me.accounts.find((a) => a.login === login) : null;
-  if (login && !acct) {
-    location.hash = '#/';
-    return;
-  }
-  shell(login, h('div', { class: 'loading' }, 'Loading…'));
-  if (!state.me.accounts.length) return shell(login, onboarding());
-
+  if (login && !acct) return void (location.hash = '#/');
+  if (!state.me.accounts.length) return shell(where, onboarding());
+  shell(where, h('div', { class: 'loading' }, 'Loading…'));
   const q = acct ? `account_id=${acct.id}` : '';
-  const [{ schedules }, stats, { runs }] = await Promise.all([
+  const [{ schedules }, stats, { runs: ours }] = await Promise.all([
     api('/schedules' + (q ? '?' + q : '')),
     api('/stats' + (q ? '?' + q : '')),
-    api('/runs?limit=15' + (q ? '&' + q : '')),
+    api('/runs?limit=100' + (q ? '&' + q : '')),
+    loadRepos(),
   ]);
   if (seq !== renderSeq) return;
+  const { repos: allRepos } = reposFor(login);
+  const filters = applyRepoFilters(allRepos);
+  const repos = filters.shown;
 
+  // Exectly's record of each run it started, by GitHub run id: that's where the delay is.
+  const ourRun = new Map(ours.filter((r) => r.workflow_run_id).map((r) => [r.workflow_run_id, r]));
+  // Dispatches GitHub refused never became GitHub runs; they're listed from Exectly's side.
+  const refused = ours.filter((r) => r.error);
+
+  const running = h('div', {}, h('div', { class: 'loading small' }, 'Loading…'));
+  const activity = h('div', {}, h('div', { class: 'loading' }, 'Loading runs…'));
+  const progress = h('span', { class: 'muted small' });
+  const filterHref = (k) => sectionHref('overview', login) + (k !== 'all' ? `?status=${k}` : '');
+  const refresh = h('button', { class: 'btn', type: 'button', onclick: () => renderOverview(++renderSeq, login, status, true) }, 'Refresh');
   shell(
-    login,
+    where,
+    h('div', { class: 'page-head' }, h('div', {}, h('h1', {}, acct ? acct.login : 'Overview'), h('div', { class: 'muted' }, 'What’s next, what’s running, and what ran.')), refresh),
+    statTiles(stats),
     h(
       'div',
-      { class: 'page-head' },
-      h('h1', {}, acct ? acct.login : 'All schedules'),
-      h('a', { class: 'btn primary', href: '#/new' + (acct ? `?account=${encodeURIComponent(acct.login)}` : '') }, 'New schedule'),
+      { class: 'overview-grid' },
+      h('section', { class: 'panel' }, h('h2', {}, 'Up next'), upNext(schedules)),
+      h('section', { class: 'panel' }, h('h2', {}, 'Running now'), running),
     ),
-    statTiles(stats),
-    schedules.length ? schedulesTable(schedules) : emptySchedules(),
-    h('h2', {}, 'Recent runs'),
-    runs.length ? runsTable(runs, true) : h('p', { class: 'muted' }, 'Nothing has run yet.'),
+    h(
+      'div',
+      { class: 'section-head' },
+      h('h2', {}, 'Activity'),
+      h(
+        'div',
+        { class: 'chips filters' },
+        RUN_FILTERS.map(([k, label]) => h('a', { class: `chip${k === status ? ' on' : ''}`, href: filterHref(k) }, label)),
+        h('span', { class: 'chip-sep', 'aria-hidden': 'true' }),
+        repoFilterToggles(filters),
+        progress,
+      ),
+    ),
+    repos.length ? activity : noReposCard(allRepos),
+  );
+  if (!repos.length) return running.replaceChildren(h('p', { class: 'muted' }, 'Nothing running.'));
+
+  const repoByName = new Map(repos.map((r) => [r.full_name, r]));
+  const runsByRepo = new Map();
+  const errors = new Map();
+  const draw = () => {
+    const all = [...runsByRepo.entries()].flatMap(([id, runs]) => runs.map((run) => ({ repo: repos.find((r) => r.id === id), run, ours: ourRun.get(run.id) })));
+    const now = all.filter((x) => x.run.status !== 'completed').sort((a, b) => b.run.created_at - a.run.created_at);
+    running.replaceChildren(
+      now.length
+        ? h('ul', { class: 'live-list' }, now.map(({ repo, run }) => h('li', {}, ghRunPill(run), h('div', {}, h('a', { class: 'name', href: run.html_url, target: '_blank', rel: 'noopener' }, run.name || run.title), h('span', { class: 'sub' }, repo.full_name)), h('span', { class: 'muted small' }, when(run.started_at || run.created_at)))))
+        : h('p', { class: 'muted' }, progress.textContent ? 'Loading…' : 'Nothing running.'),
+    );
+    const failedDispatches = status === 'all' || status === 'failed'
+      ? refused.filter((r) => repoByName.has(`${r.owner}/${r.repo}`)).map((r) => ({ repo: repoByName.get(`${r.owner}/${r.repo}`), refused: r, at: r.dispatched_at }))
+      : [];
+    const rows = [...all.filter((x) => runMatches(x.run, status)).map((x) => ({ ...x, at: x.run.created_at })), ...failedDispatches]
+      .sort((a, b) => b.at - a.at)
+      .slice(0, 100);
+    const firstError = errors.values().next().value;
+    activity.replaceChildren(
+      errors.size ? h('div', { class: 'banner warn' }, `Could not read ${errors.size} ${errors.size === 1 ? 'repository' : 'repositories'}: ${firstError}`) : '',
+      rows.length ? activityTable(rows) : h('p', { class: 'muted' }, progress.textContent ? 'Loading runs…' : 'No runs match.'),
+    );
+  };
+  const onData = (repo, data, err) => {
+    if (seq !== renderSeq) return;
+    if (err) {
+      if (!runsByRepo.has(repo.id)) errors.set(repo.id, `${repo.full_name}: ${err.message}`);
+    } else {
+      errors.delete(repo.id);
+      runsByRepo.set(repo.id, data.runs);
+    }
+    draw();
+  };
+  goLive(seq, repos, onData);
+  await loadOverview(repos, { force, progress, alive: () => seq === renderSeq }, onData);
+  if (seq === renderSeq) draw();
+}
+
+/** The next runs due, soonest first. */
+function upNext(schedules) {
+  const next = schedules.filter((s) => s.enabled && s.next_run_at).sort((a, b) => a.next_run_at - b.next_run_at).slice(0, 6);
+  if (!next.length)
+    return h('p', { class: 'muted' }, schedules.length ? 'Every schedule is paused.' : ['No schedules yet. On ', h('a', { href: '#/workflows' }, 'Workflows'), ', click ', h('strong', {}, 'Schedule'), ' next to a workflow.']);
+  const today = new Date().toDateString();
+  return h(
+    'ul',
+    { class: 'next-list' },
+    next.map((s) => {
+      const t = new Date(s.next_run_at);
+      const clock = t.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      const day = t.toDateString() === today ? '' : t.toLocaleDateString([], { weekday: 'short' });
+      return h(
+        'li',
+        {},
+        h('span', { class: 'next-time', title: absTime(s.next_run_at, s.timezone) + ` (${s.timezone})` }, clock, day && h('small', {}, day)),
+        h('div', {}, h('a', { class: 'name', href: `#/s/${s.id}` }, s.workflow_name), h('span', { class: 'sub' }, `${s.owner}/${s.repo} · ${s.description}`)),
+        h('span', { class: 'next-in' }, rel(s.next_run_at)),
+      );
+    }),
+  );
+}
+
+/** Recent runs across repos. Rows are { repo, run, ours } from GitHub, or { repo, refused } for a dispatch GitHub refused. */
+function activityTable(rows) {
+  return h(
+    'div',
+    { class: 'table-wrap' },
+    h(
+      'table',
+      {},
+      h('thead', {}, h('tr', {}, h('th', {}, 'Result'), h('th', {}, 'Workflow'), h('th', {}, 'Trigger'), h('th', {}, 'Started'), h('th', {}, 'Delay'), h('th', {}, 'Took'), h('th', {}, 'By'))),
+      h(
+        'tbody',
+        {},
+        rows.map(({ repo, run: r, ours, refused }) =>
+          refused
+            ? h(
+                'tr',
+                {},
+                h('td', {}, pill('bad', 'dispatch failed', refused.error)),
+                h('td', {}, h('a', { class: 'name', href: `#/s/${refused.schedule_id}` }, refused.workflow_name), h('span', { class: 'sub' }, `${repo.full_name} · ${refused.error}`)),
+                h('td', {}, h('span', { class: 'exectly-tag' }, refused.kind === 'manual' ? 'Exectly, manual' : 'Exectly')),
+                h('td', { class: 'num' }, when(refused.dispatched_at)),
+                h('td', { class: 'num' }, '—'),
+                h('td', { class: 'num' }, '—'),
+                h('td', { class: 'muted' }, '—'),
+              )
+            : h(
+                'tr',
+                {},
+                h('td', {}, ghRunPill(r)),
+                h('td', {}, h('a', { class: 'name', href: r.html_url, target: '_blank', rel: 'noopener' }, r.name || r.title), h('span', { class: 'sub' }, `${repo.full_name} · #${r.number}` + (r.branch ? ` · ${r.branch}` : ''))),
+                h('td', {}, ours ? h('span', { class: 'exectly-tag' }, ours.kind === 'manual' ? 'Exectly, manual' : 'Exectly') : h('span', { class: 'muted' }, eventLabel(r.event))),
+                h('td', { class: 'num' }, when(r.started_at || r.created_at)),
+                h('td', { class: 'num' }, ours?.kind === 'schedule' ? delay(ours.dispatched_at - ours.scheduled_for) : h('span', { class: 'muted' }, '—')),
+                h('td', { class: 'num' }, duration(r)),
+                h('td', { class: 'muted' }, actorLabel(r.actor)),
+              ),
+        ),
+      ),
+    ),
   );
 }
 
@@ -405,22 +534,6 @@ function statTiles(s) {
   );
 }
 
-function emptySchedules() {
-  return h(
-    'div',
-    { class: 'card empty' },
-    h('h2', {}, 'No schedules yet'),
-    h(
-      'ol',
-      {},
-      h('li', {}, 'On the ', h('a', { href: '#/workflows' }, 'Workflows'), ' page, click ', h('strong', {}, 'Schedule'), ' next to the workflow you want to run.'),
-      h('li', {}, 'If it has no ', h('code', {}, 'workflow_dispatch:'), ' trigger, Exectly offers to add it.'),
-      h('li', {}, 'Optionally remove its ', h('code', {}, 'schedule:'), ' trigger, so it doesn’t run twice.'),
-    ),
-    h('div', {}, h('a', { class: 'btn primary', href: '#/new' }, 'New schedule')),
-  );
-}
-
 function enabledSwitch(s) {
   const input = h('input', { type: 'checkbox', checked: s.enabled, disabled: !s.can_write, 'aria-label': s.enabled ? 'Pause' : 'Resume' });
   input.addEventListener('change', async () => {
@@ -436,33 +549,6 @@ function enabledSwitch(s) {
     }
   });
   return h('label', { class: 'switch', title: s.can_write ? (s.enabled ? 'Pause' : 'Resume') : 'You need write access' }, input, h('span'));
-}
-
-function schedulesTable(list) {
-  return h(
-    'div',
-    { class: 'table-wrap' },
-    h(
-      'table',
-      {},
-      h('thead', {}, h('tr', {}, h('th', {}, 'Workflow'), h('th', {}, 'When'), h('th', {}, 'Next'), h('th', {}, 'Last run'), h('th', {}, 'On'))),
-      h(
-        'tbody',
-        {},
-        list.map((s) =>
-          h(
-            'tr',
-            {},
-            h('td', {}, h('a', { class: 'name', href: `#/s/${s.id}` }, s.workflow_name), h('span', { class: 'sub' }, `${s.owner}/${s.repo} · ${s.ref}`)),
-            h('td', {}, s.description, h('span', { class: 'sub' }, h('code', {}, s.cron), ' ', s.timezone)),
-            h('td', { class: 'num' }, s.enabled ? when(s.next_run_at, s.timezone) : pill('muted', 'paused', s.paused_reason || '')),
-            h('td', {}, runPill(s.last_run)),
-            h('td', {}, enabledSwitch(s)),
-          ),
-        ),
-      ),
-    ),
-  );
 }
 
 function runsTable(runs, withWorkflow) {
@@ -854,7 +940,13 @@ function noReposCard(all) {
     : h('div', { class: 'card empty' }, h('p', { class: 'muted' }, 'No repositories here yet.'), h('a', { class: 'btn primary', href: state.me.install_url, target: '_blank', rel: 'noopener' }, 'Add repositories'));
 }
 
-async function renderWorkflows(seq, login, force = false) {
+/**
+ * Every workflow in one flat table, each row naming its repository. Exectly's
+ * schedules come from its own database and show at once; each repo's
+ * workflows fill in as GitHub answers. `show` 'scheduled' keeps only
+ * workflows Exectly schedules.
+ */
+async function renderWorkflows(seq, login, show, force = false) {
   const where = { login, section: 'workflows' };
   if (!state.me.accounts.length) return shell(where, onboarding());
   const acct = login ? state.me.accounts.find((a) => a.login === login) : null;
@@ -862,119 +954,159 @@ async function renderWorkflows(seq, login, force = false) {
   if (!state.repos) shell(where, h('div', { class: 'loading' }, 'Loading…'));
   const [, { schedules }] = await Promise.all([loadRepos(), api('/schedules' + (acct ? `?account_id=${acct.id}` : ''))]);
   if (seq !== renderSeq) return;
+  const onlyScheduled = show === 'scheduled';
   const scheduleFor = new Map(schedules.map((s) => [s.workflow_id, s]));
+  const schedulesIn = (repoId) => schedules.filter((s) => s.repo_id === repoId);
   const { repos: all } = reposFor(login);
   const filters = applyRepoFilters(all);
-  const repos = filters.shown;
+  const repos = onlyScheduled ? filters.shown.filter((r) => schedulesIn(r.id).length) : filters.shown;
 
-  const list = h('div', { class: 'repo-list' });
   const note = h('p', { class: 'muted small' });
   const progress = h('span', { class: 'muted small' });
-  const refresh = h('button', { class: 'btn', type: 'button', onclick: () => renderWorkflows(++renderSeq, login, true) }, 'Refresh');
+  const showHref = (k) => '#/workflows' + (login || k ? '?' + new URLSearchParams({ ...(login ? { account: login } : {}), ...(k ? { show: k } : {}) }) : '');
+  const refresh = h('button', { class: 'btn', type: 'button', onclick: () => renderWorkflows(++renderSeq, login, show, true) }, 'Refresh');
+  const tbody = h('tbody', {});
+  const table = h(
+    'table',
+    {},
+    h('thead', {}, h('tr', {}, h('th', {}, 'Workflow'), h('th', {}, 'Schedule'), h('th', {}, 'Last run'), h('th', {}, ''))),
+    tbody,
+  );
+  const problems = h('div', {});
+  const empty = onlyScheduled
+    ? h('div', { class: 'card empty' }, h('p', { class: 'muted' }, 'Nothing is scheduled here yet. Click ', h('strong', {}, 'Schedule'), ' next to a workflow under ', h('a', { href: showHref('') }, 'All'), '.'))
+    : noReposCard(all);
   shell(
     where,
-    h('div', { class: 'page-head' }, h('div', {}, h('h1', {}, acct ? `${acct.login} · Workflows` : 'Workflows'), h('div', { class: 'muted' }, 'Every workflow in the repositories Exectly can see, live from GitHub.')), refresh),
-    h('div', { class: 'chips filters' }, repoFilterToggles(filters), progress),
-    repos.length ? list : noReposCard(all),
+    h(
+      'div',
+      { class: 'page-head' },
+      h('div', {}, h('h1', {}, acct ? `${acct.login} · Workflows` : 'Workflows'), h('div', { class: 'muted' }, 'Every workflow in the repositories Exectly can see, live from GitHub.')),
+      h('div', { class: 'actions' }, refresh, h('a', { class: 'btn primary', href: '#/new' + (acct ? `?account=${encodeURIComponent(acct.login)}` : '') }, 'New schedule')),
+    ),
+    h(
+      'div',
+      { class: 'chips filters' },
+      h('a', { class: `chip${onlyScheduled ? '' : ' on'}`, href: showHref('') }, 'All'),
+      h('a', { class: `chip${onlyScheduled ? ' on' : ''}`, href: showHref('scheduled') }, 'Scheduled', h('span', { class: 'count' }, String(schedules.filter((s) => filters.shown.some((r) => r.id === s.repo_id)).length))),
+      h('span', { class: 'chip-sep', 'aria-hidden': 'true' }),
+      repoFilterToggles(filters),
+      progress,
+    ),
+    problems,
+    repos.length ? h('div', { class: 'table-wrap sticky-head' }, table) : empty,
     note,
   );
 
-  const empty = new Set();
-  const cards = new Map(
-    repos.map((r) => {
-      const body = h('div', {}, h('div', { class: 'loading small' }, 'Loading…'));
-      const card = h(
-        'section',
-        { class: 'repo-card' },
-        h('div', { class: 'repo-head' }, h('a', { class: 'name', href: `https://github.com/${r.full_name}/actions`, target: '_blank', rel: 'noopener' }, r.full_name), r.private && pill('muted', 'private'), r.fork && pill('muted', 'fork')),
-        body,
-      );
-      list.append(card);
-      return [r.id, { card, body, drawn: false }];
-    }),
-  );
+  // Rows per repo, drawn in repo order. Until GitHub answers, a repo shows only its schedules.
+  const rowsFor = new Map(repos.map((r) => [r.id, schedulesIn(r.id).map((s) => scheduledOnlyRow(r, s, 'loading…'))]));
+  const errors = new Map();
+  const noWorkflows = new Set();
+  const draw = () => {
+    tbody.replaceChildren(...repos.flatMap((r) => rowsFor.get(r.id)));
+    const first = errors.values().next().value;
+    problems.replaceChildren(errors.size ? h('div', { class: 'banner warn' }, `Could not read ${errors.size} ${errors.size === 1 ? 'repository' : 'repositories'}: ${first}`) : '');
+    note.textContent = noWorkflows.size ? `${noWorkflows.size} ${noWorkflows.size === 1 ? 'repository has' : 'repositories have'} no workflows.` : '';
+  };
+  draw();
 
   const onData = (repo, data, err) => {
     if (seq !== renderSeq) return;
-    const c = cards.get(repo.id);
     if (err) {
       // Keep what was shown from the last visit; just say it's not current.
-      if (c.drawn) return c.body.prepend(h('div', { class: 'banner warn' }, `Could not refresh: ${err.message}`));
-      return c.body.replaceChildren(h('div', { class: 'banner bad' }, err.message));
+      errors.set(repo.id, `${repo.full_name}: ${err.message}`);
+      return draw();
     }
-    c.drawn = true;
-    c.card.hidden = !data.workflows.length;
-    if (data.workflows.length) {
-      empty.delete(repo.id);
-      c.body.replaceChildren(workflowsTable(repo, data.workflows, scheduleFor));
-    } else empty.add(repo.id);
-    note.textContent = empty.size ? `${empty.size} ${empty.size === 1 ? 'repository has' : 'repositories have'} no workflows.` : '';
+    errors.delete(repo.id);
+    const known = new Set(data.workflows.map((w) => w.id));
+    const workflows = onlyScheduled ? data.workflows.filter((w) => scheduleFor.has(w.id)) : data.workflows;
+    // A schedule whose workflow GitHub no longer lists (deleted or renamed) stays reachable.
+    const orphans = schedulesIn(repo.id).filter((s) => !known.has(s.workflow_id));
+    rowsFor.set(repo.id, [...workflows.map((w) => workflowRow(repo, w, scheduleFor.get(w.id))), ...orphans.map((s) => scheduledOnlyRow(repo, s, 'GitHub no longer lists this workflow'))]);
+    if (data.workflows.length) noWorkflows.delete(repo.id);
+    else noWorkflows.add(repo.id);
+    draw();
   };
   goLive(seq, repos, onData);
   await loadOverview(repos, { force, progress, alive: () => seq === renderSeq }, onData);
 }
 
-function workflowsTable(repo, workflows, scheduleFor) {
-  return h(
-    'div',
-    { class: 'table-wrap flat' },
-    h(
-      'table',
-      {},
-      h('thead', {}, h('tr', {}, h('th', {}, 'Workflow'), h('th', {}, 'Triggers'), h('th', {}, 'Last run'), h('th', {}, 'Exectly'), h('th', {}, ''))),
+/** What the Schedule column says: Exectly's schedule, GitHub's own cron, or nothing. */
+function scheduleCell(w, sched, canRun) {
+  if (sched)
+    return h(
+      'div',
+      { class: 'sched-cell' },
+      enabledSwitch(sched),
       h(
-        'tbody',
+        'div',
         {},
-        workflows.map((w) => {
-          const sched = scheduleFor.get(w.id);
-          // Readable files in .github/workflows that this person can push to.
-          const canEdit = repo.can_write && w.state === 'active' && w.path.startsWith('.github/workflows/') && w.events.length > 0;
-          // Without workflow_dispatch, Run now and Schedule add it first (see withDispatch).
-          const canRun = repo.can_write && w.state === 'active' && (w.dispatchable || canEdit);
-          const ghCron = w.crons.length ? w.crons[0] : null;
-          const triggers = w.events.length
-            ? h('div', { class: 'chips tight' }, w.events.map((e) => h('span', { class: 'tag', title: e === 'schedule' && w.crons.length ? `GitHub cron (UTC): ${w.crons.join(', ')}` : e }, eventLabel(e))))
-            : h('span', { class: 'muted' }, '—');
-          let exectly;
-          if (sched)
-            exectly = h(
-              'a',
-              { href: `#/s/${sched.id}` },
-              pill(sched.enabled ? 'good' : 'muted', sched.enabled ? 'scheduled' : 'paused'),
-              h('span', { class: 'sub' }, sched.description),
-              w.crons.length > 0 && h('span', { class: 'sub warn-text', title: `GitHub cron (UTC): ${w.crons.join(', ')}` }, 'GitHub’s cron runs it too'),
-            );
-          else if (!w.dispatchable && !canRun) exectly = h('span', { class: 'muted small', title: 'It needs workflow_dispatch: under on: to be started from outside GitHub, and you can’t change this workflow file.' }, 'no workflow_dispatch');
-          else exectly = h('span', { class: 'muted' }, '—');
-          return h(
-            'tr',
-            {},
-            h('td', {}, h('a', { class: 'name', href: workflowsHref(repo, w), target: '_blank', rel: 'noopener' }, w.name), h('span', { class: 'sub' }, w.path.replace('.github/workflows/', '')), w.state !== 'active' && pill('muted', w.state.replace(/_/g, ' '))),
-            h('td', {}, triggers),
-            h('td', {}, ghRunPill(w.last_run), w.last_run && h('span', { class: 'sub' }, when(w.last_run.created_at), ` · ${eventLabel(w.last_run.event)}`)),
-            h('td', {}, exectly),
-            h(
-              'td',
-              { class: 'row-actions' },
-              canRun && h('button', { class: 'btn small', type: 'button', onclick: () => withDispatch(repo, w, 'Run now', (wf) => openRunDialog(repo, wf)) }, 'Run now'),
-              canRun && !sched &&
-                h('a', {
-                  class: 'btn small',
-                  title: ghCron ? `Prefilled with this workflow's GitHub cron (${ghCron}, UTC)` : 'Run it on a schedule',
-                  href: newScheduleHref(repo, w, ghCron),
-                  onclick: (ev) => {
-                    if (w.dispatchable) return;
-                    ev.preventDefault();
-                    withDispatch(repo, w, 'Schedule', () => (location.hash = newScheduleHref(repo, w, ghCron)));
-                  },
-                }, ghCron ? 'Move cron here' : 'Schedule'),
-              canEdit && w.dispatchable && sched && w.crons.length > 0 &&
-                h('button', { class: 'btn small', type: 'button', title: 'Take the schedule: trigger out of the workflow file', onclick: () => openEditDialog(repo, w, 'remove_schedule') }, 'Remove GitHub cron'),
-            ),
-          );
-        }),
+        h('a', { class: 'sched-link', href: `#/s/${sched.id}`, title: `${sched.description} · ${sched.cron} · ${sched.timezone}` }, sched.description),
+        h('span', { class: 'sub' }, sched.enabled ? ['next ', when(sched.next_run_at, sched.timezone)] : sched.paused_reason || 'paused'),
+        w?.crons.length > 0 && h('span', { class: 'sub warn-text', title: `GitHub cron (UTC): ${w.crons.join(', ')}` }, 'GitHub’s cron runs it too'),
+      ),
+    );
+  if (w.crons.length)
+    return h('div', {}, h('span', { class: 'tag', title: 'GitHub’s own schedule: in UTC, and often run late' }, 'GitHub cron'), ' ', h('code', {}, w.crons[0]), h('span', { class: 'sub' }, 'UTC · often late'));
+  if (!w.dispatchable && !canRun) return h('span', { class: 'muted small', title: 'It needs workflow_dispatch: under on: to be started from outside GitHub, and you can’t change this workflow file.' }, 'no workflow_dispatch');
+  return h('span', { class: 'muted' }, '—');
+}
+
+function workflowRow(repo, w, sched) {
+  // Readable files in .github/workflows that this person can push to.
+  const canEdit = repo.can_write && w.state === 'active' && w.path.startsWith('.github/workflows/') && w.events.length > 0;
+  // Without workflow_dispatch, Run now and Schedule add it first (see withDispatch).
+  const canRun = repo.can_write && w.state === 'active' && (w.dispatchable || canEdit);
+  const ghCron = w.crons.length ? w.crons[0] : null;
+  const file = w.path.replace('.github/workflows/', '');
+  return h(
+    'tr',
+    {},
+    h(
+      'td',
+      {},
+      h('a', { class: 'name', href: workflowsHref(repo, w), target: '_blank', rel: 'noopener', title: file }, w.name),
+      w.state !== 'active' && pill('muted', w.state.replace(/_/g, ' ')),
+      h(
+        'span',
+        { class: 'sub' },
+        h('a', { class: 'repo-link', href: `https://github.com/${repo.full_name}/actions`, target: '_blank', rel: 'noopener' }, repo.full_name),
+        repo.private ? ' · private' : '',
+        w.events.length ? ' · ' + w.events.map(eventLabel).join(', ') : '',
       ),
     ),
+    h('td', {}, scheduleCell(w, sched, canRun)),
+    h('td', {}, ghRunPill(w.last_run), w.last_run && h('span', { class: 'sub' }, when(w.last_run.created_at), ` · ${eventLabel(w.last_run.event)}`)),
+    h(
+      'td',
+      { class: 'row-actions' },
+      canRun && h('button', { class: 'btn small', type: 'button', onclick: () => withDispatch(repo, w, 'Run now', (wf) => openRunDialog(repo, wf)) }, 'Run now'),
+      canRun && !sched &&
+        h('a', {
+          class: 'btn small',
+          title: ghCron ? `Prefilled with this workflow's GitHub cron (${ghCron}, UTC)` : 'Run it on a schedule',
+          href: newScheduleHref(repo, w, ghCron),
+          onclick: (ev) => {
+            if (w.dispatchable) return;
+            ev.preventDefault();
+            withDispatch(repo, w, 'Schedule', () => (location.hash = newScheduleHref(repo, w, ghCron)));
+          },
+        }, ghCron ? 'Move cron here' : 'Schedule'),
+      canEdit && w.dispatchable && sched && w.crons.length > 0 &&
+        h('button', { class: 'btn small', type: 'button', title: 'Take the schedule: trigger out of the workflow file', onclick: () => openEditDialog(repo, w, 'remove_schedule') }, 'Remove GitHub cron'),
+    ),
+  );
+}
+
+/** A schedule shown before (or without) its workflow's details from GitHub. */
+function scheduledOnlyRow(repo, s, why) {
+  return h(
+    'tr',
+    {},
+    h('td', {}, h('a', { class: 'name', href: `#/s/${s.id}` }, s.workflow_name), h('span', { class: 'sub' }, `${repo.full_name} · ${why}`)),
+    h('td', {}, scheduleCell(null, s, false)),
+    h('td', {}, runPill(s.last_run)),
+    h('td', {}),
   );
 }
 
@@ -1260,101 +1392,11 @@ function runMatches(r, status) {
   return true;
 }
 
-async function renderRuns(seq, login, status, force = false) {
-  status = status || 'all';
-  const where = { login, section: 'runs' };
-  if (!state.me.accounts.length) return shell(where, onboarding());
-  const acct = login ? state.me.accounts.find((a) => a.login === login) : null;
-  if (login && !acct) return void (location.hash = '#/runs');
-  if (!state.repos) shell(where, h('div', { class: 'loading' }, 'Loading…'));
-  await loadRepos();
-  if (seq !== renderSeq) return;
-  const { repos: allRepos } = reposFor(login);
-  const filters = applyRepoFilters(allRepos);
-  const repos = filters.shown;
-
-  const tableBox = h('div', {}, h('div', { class: 'loading' }, 'Loading runs…'));
-  const progress = h('span', { class: 'muted small' });
-  const filterHref = (s) => `#/runs?` + new URLSearchParams({ ...(login ? { account: login } : {}), ...(s !== 'all' ? { status: s } : {}) });
-  const refresh = h('button', { class: 'btn', type: 'button', onclick: () => renderRuns(++renderSeq, login, status, true) }, 'Refresh');
-  shell(
-    where,
-    h('div', { class: 'page-head' }, h('div', {}, h('h1', {}, acct ? `${acct.login} · Runs` : 'Runs'), h('div', { class: 'muted' }, 'Recent runs of every workflow, whatever started them.')), refresh),
-    h(
-      'div',
-      { class: 'chips filters' },
-      RUN_FILTERS.map(([k, label]) => h('a', { class: `chip${k === status ? ' on' : ''}`, href: filterHref(k) }, label)),
-      h('span', { class: 'chip-sep', 'aria-hidden': 'true' }),
-      repoFilterToggles(filters),
-      progress,
-    ),
-    repos.length ? tableBox : noReposCard(allRepos),
-  );
-  if (!repos.length) return;
-
-  const runsByRepo = new Map();
-  const errors = new Map();
-  const draw = () => {
-    const rows = [...runsByRepo.entries()]
-      .flatMap(([id, runs]) => runs.map((run) => ({ repo: repos.find((r) => r.id === id), run })))
-      .filter((x) => runMatches(x.run, status))
-      .sort((a, b) => b.run.created_at - a.run.created_at)
-      .slice(0, 100);
-    const firstError = errors.values().next().value;
-    tableBox.replaceChildren(
-      errors.size ? h('div', { class: 'banner warn' }, `Could not read ${errors.size} ${errors.size === 1 ? 'repository' : 'repositories'}: ${firstError}`) : '',
-      rows.length ? ghRunsTable(rows) : h('p', { class: 'muted' }, progress.textContent ? 'Loading runs…' : 'No runs match.'),
-    );
-  };
-  const onData = (repo, data, err) => {
-    if (seq !== renderSeq) return;
-    if (err) {
-      if (!runsByRepo.has(repo.id)) errors.set(repo.id, `${repo.full_name}: ${err.message}`);
-    } else {
-      errors.delete(repo.id);
-      runsByRepo.set(repo.id, data.runs);
-    }
-    draw();
-  };
-  goLive(seq, repos, onData);
-  await loadOverview(repos, { force, progress, alive: () => seq === renderSeq }, onData);
-  if (seq === renderSeq) draw();
-}
-
 /** Who started a run. Bots come as "name[bot]"; like GitHub, show the name with a bot tag. */
 function actorLabel(login) {
   if (!login) return '—';
   const bot = /^(.+)\[bot\]$/.exec(login);
   return bot ? h('span', { class: 'actor' }, bot[1], h('span', { class: 'bot-tag' }, 'bot')) : login;
-}
-
-function ghRunsTable(rows) {
-  return h(
-    'div',
-    { class: 'table-wrap' },
-    h(
-      'table',
-      {},
-      h('thead', {}, h('tr', {}, h('th', {}, 'Result'), h('th', {}, 'Workflow'), h('th', {}, 'Trigger'), h('th', {}, 'Branch'), h('th', {}, 'Started'), h('th', {}, 'Took'), h('th', {}, 'By'))),
-      h(
-        'tbody',
-        {},
-        rows.map(({ repo, run: r }) =>
-          h(
-            'tr',
-            {},
-            h('td', {}, ghRunPill(r)),
-            h('td', {}, h('a', { class: 'name', href: r.html_url, target: '_blank', rel: 'noopener' }, r.name || r.title), h('span', { class: 'sub' }, `${repo.full_name} · #${r.number}`)),
-            h('td', { class: 'muted' }, eventLabel(r.event)),
-            h('td', {}, r.branch ? h('code', {}, r.branch) : '—'),
-            h('td', { class: 'num' }, when(r.started_at || r.created_at)),
-            h('td', { class: 'num' }, duration(r)),
-            h('td', { class: 'muted' }, actorLabel(r.actor)),
-          ),
-        ),
-      ),
-    ),
-  );
 }
 
 // ---------- new / edit ----------
@@ -1379,7 +1421,7 @@ async function renderNew(seq, params) {
   const account = repo ? state.me.accounts.find((a) => a.id === repo.account_id)?.login : params.get('account');
   shell(
     account,
-    h('div', { class: 'page-head' }, h('div', {}, h('div', { class: 'crumbs' }, h('a', { href: '#/' }, 'Schedules')), h('h1', {}, 'New schedule'))),
+    h('div', { class: 'page-head' }, h('div', {}, h('div', { class: 'crumbs' }, h('a', { href: '#/workflows' }, 'Workflows')), h('h1', {}, 'New schedule'))),
     prefill.cron && h('div', { class: 'banner info' }, 'Prefilled with the cron from this workflow’s ', h('code', {}, 'on: schedule'), ' (GitHub runs it in UTC).'),
     h('div', { class: 'card' }, scheduleForm({ account, prefill })),
   );
@@ -1648,7 +1690,7 @@ async function renderSchedule(seq, id) {
           if (!confirm(`Delete the schedule for “${s.workflow_name}”? Its run history goes with it.`)) return;
           await api(`/schedules/${s.id}`, { method: 'DELETE' });
           toast('Deleted');
-          location.hash = '#/';
+          location.hash = '#/workflows';
         }, 'danger'),
       )
     : h('span', { class: 'pill muted', title: 'You need write access to this repository' }, 'read only');
@@ -1664,7 +1706,7 @@ async function renderSchedule(seq, id) {
         h(
           'div',
           { class: 'crumbs' },
-          h('a', { href: `#/a/${encodeURIComponent(s.account)}` }, s.account),
+          h('a', { href: `#/workflows?account=${encodeURIComponent(s.account)}` }, s.account),
           ' / ',
           h('a', { href: `https://github.com/${s.owner}/${s.repo}/actions`, target: '_blank', rel: 'noopener' }, s.repo),
         ),
