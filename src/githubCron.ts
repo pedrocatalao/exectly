@@ -145,3 +145,33 @@ export function cronHistory(runs: (Run & { head_sha?: string })[], cronsAt: Map<
     to: oldestFirst.length ? oldestFirst[oldestFirst.length - 1].r.created_at : null,
   };
 }
+
+/** GitHub's cron history across workflows, while it's still news. */
+export interface CronSummary {
+  /** Runs measured against their cron, and their average lateness. */
+  runs: number;
+  avg_late_ms: number;
+  due: number;
+  skipped: number;
+  last_at: number;
+}
+
+/** How long after GitHub's last cron run its figures are still shown. */
+export const CRON_NEWS_MS = 15 * 86_400_000;
+
+/**
+ * Adds up GitHub's cron histories of several workflows. Nothing to say if
+ * none was measured, or if GitHub's last cron run is older than `CRON_NEWS_MS`.
+ */
+export function cronSummary(histories: CronHistory[], now: number): CronSummary | null {
+  const lates = histories.flatMap((h) => h.runs.flatMap((r) => (r.late_ms === null ? [] : [r.late_ms])));
+  const lastAt = Math.max(0, ...histories.flatMap((h) => h.runs.map((r) => r.created_at)));
+  if (!lates.length || now - lastAt > CRON_NEWS_MS) return null;
+  return {
+    runs: lates.length,
+    avg_late_ms: lates.reduce((a, b) => a + b, 0) / lates.length,
+    due: histories.reduce((a, h) => a + h.due, 0),
+    skipped: histories.reduce((a, h) => a + h.skipped, 0),
+    last_at: lastAt,
+  };
+}

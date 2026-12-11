@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { cronHistory, githubCron, withLateness } from '../src/githubCron.ts';
+import { CRON_NEWS_MS, cronHistory, cronSummary, githubCron, withLateness } from '../src/githubCron.ts';
 import type { Run } from '../src/live.ts';
 
 const run = (over: Partial<Run>): Run => ({
@@ -58,4 +58,17 @@ test("a run whose commit's file had no cron goes unmeasured", () => {
   const h = cronHistory([{ ...run({ created_at: Date.parse('2026-12-05T10:49:00Z') }), head_sha: 'x' }], new Map());
   assert.equal(h.runs[0].late_ms, null);
   assert.deepEqual([h.due, h.skipped, h.median_late_ms, h.from], [0, 0, null, null]);
+});
+
+test("GitHub's cron figures add up across workflows, and go once its last run is 15 days old", () => {
+  const h = (lates: (number | null)[], due: number, skipped: number, lastAt: number) => ({
+    runs: lates.map((l, i) => ({ id: i, number: i, status: 'completed', conclusion: 'success', html_url: '#', created_at: lastAt - i * 1000, due_at: null, late_ms: l })),
+    due, skipped, median_late_ms: null, from: null, to: null,
+  });
+  const now = Date.parse('2026-12-11T12:00:00Z');
+  const s = cronSummary([h([60_000, 180_000], 10, 8, now - 86_400_000), h([120_000, null], 5, 3, now - 3 * 86_400_000)], now);
+  assert.deepEqual(s, { runs: 3, avg_late_ms: 120_000, due: 15, skipped: 11, last_at: now - 86_400_000 });
+  assert.equal(cronSummary([h([60_000], 1, 0, now - CRON_NEWS_MS - 1)], now), null);
+  assert.equal(cronSummary([h([null], 1, 0, now)], now), null);
+  assert.equal(cronSummary([], now), null);
 });

@@ -3,7 +3,7 @@
 import { type Access, type RepoAccess, findRepo, getAccess, reposKey, requireWrite } from './access.ts';
 import { type Session, getSession } from './auth.ts';
 import { CronError, describeCron, isValidTimeZone, nextRun, nextRuns, parseCron } from './cron.ts';
-import { type CronHistory, cronHistory, githubCron, withLateness } from './githubCron.ts';
+import { type CronHistory, cronHistory, cronSummary, githubCron, withLateness } from './githubCron.ts';
 import { type Dispatchable, armClock, dispatchSchedule, recordRuns } from './dispatcher.ts';
 import type { Env } from './env.ts';
 import { GitHubError, dispatchWorkflow, gh, installationToken } from './github.ts';
@@ -64,6 +64,7 @@ export async function handleApi(req: Request, env: Env, url: URL): Promise<Respo
   if ((m = /^\/schedules\/(\d+)\/run$/.exec(path)) && method === 'POST') return runNow(env, session, access, Number(m[1]));
   if (path === '/runs' && method === 'GET') return listRuns(env, access, url);
   if (path === '/stats' && method === 'GET') return stats(env, access, url);
+  if (path === '/stats/github' && method === 'GET') return githubStats(env, access, url);
   throw new HttpError(404, 'Not found');
 }
 
@@ -639,6 +640,35 @@ async function listRuns(env: Env, access: Access, url: URL): Promise<Response> {
     .bind(accessibleIds(access), account ? Number(account) : null, limit)
     .all();
   return json({ runs: rows.results });
+}
+
+/** At most this many scheduled workflows are read from GitHub for its cron figures. */
+const GITHUB_STATS_WORKFLOWS = 20;
+
+/**
+ * How GitHub's own cron ran the workflows that are scheduled here now: their
+ * average lateness and skipped due times, while its last run is recent
+ * (see cronSummary). `null` when there's nothing recent to compare.
+ */
+async function githubStats(env: Env, access: Access, url: URL): Promise<Response> {
+  const account = url.searchParams.get('account_id');
+  const rows = await env.DB.prepare(
+    `SELECT DISTINCT repo_id, workflow_id, workflow_path FROM schedules
+      WHERE repo_id IN (SELECT value FROM json_each(?1))
+        AND (?2 IS NULL OR account_id = ?2)
+      LIMIT ${GITHUB_STATS_WORKFLOWS}`,
+  )
+    .bind(accessibleIds(access), account ? Number(account) : null)
+    .all<{ repo_id: number; workflow_id: number; workflow_path: string }>();
+  const histories = await Promise.all(
+    rows.results.map((w) =>
+      githubCronRuns(env, findRepo(access, w.repo_id), w.workflow_id, w.workflow_path).catch((e) => {
+        console.error('GitHub cron runs', e);
+        return null;
+      }),
+    ),
+  );
+  return json({ github: cronSummary(histories.filter((h): h is CronHistory => h !== null), Date.now()) });
 }
 
 async function stats(env: Env, access: Access, url: URL): Promise<Response> {

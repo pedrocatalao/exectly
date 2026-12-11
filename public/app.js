@@ -541,6 +541,9 @@ async function renderOverview(seq, login, status, force = false) {
     loadRepos(),
   ]);
   if (seq !== renderSeq) return;
+  const tiles = statTiles(stats);
+  // GitHub's own cron figures need GitHub, so they come after the page is up.
+  api('/stats/github' + (q ? '?' + q : '')).then(({ github }) => seq === renderSeq && githubTurns(tiles, github), () => {});
   const { repos: allRepos } = reposFor(login);
   let filters = applyRepoFilters(allRepos);
   let repos = filters.shown;
@@ -588,7 +591,7 @@ async function renderOverview(seq, login, status, force = false) {
   shell(
     where,
     h('div', { class: 'page-head' }, h('div', {}, h('h1', {}, acct ? acct.login : 'Overview'), h('div', { class: 'muted' }, 'What’s next, what’s running, and what ran.')), refresh),
-    statTiles(stats),
+    tiles,
     h(
       'div',
       { class: 'overview-grid' },
@@ -830,65 +833,118 @@ async function refreshAccess(ev) {
   reconnectLive();
 }
 
-function tile(k, v, s) {
-  return h('div', { class: 'tile' }, h('div', { class: 'k' }, k), h('div', { class: 'v' }, v), h('div', { class: 's' }, s));
+function tile(k, v, s, tagEl) {
+  // A tagged card says whose figures these are (Exectly's or GitHub's) on the right of its title.
+  const title = tagEl ? h('div', { class: 'k tagged' }, h('span', { class: 'win fits' }, h('span', { class: 'ttl' }, k)), tagEl) : h('div', { class: 'k' }, k);
+  return h('div', { class: 'tile' }, title, h('div', { class: 'v' }, v), h('div', { class: 's' }, s));
 }
 
 function statTiles(s) {
   const finished = (s.succeeded || 0) + (s.failed || 0);
-  return h(
+  const tiles = h(
     'div',
     { class: 'tiles' },
     tile('Runs', s.runs || 0, `last ${s.days} days`),
     tile('Success rate', finished ? `${Math.round((100 * s.succeeded) / finished)}%` : '—', finished ? `${s.succeeded} of ${finished} finished` : 'no finished runs yet'),
-    tile('Avg. delay', delay(s.avg_delay_ms), s.max_delay_ms == null ? 'due → dispatched' : `worst ${delay(s.max_delay_ms)}`),
-    tile('Dispatch failures', s.dispatch_failed || 0, 'refused by GitHub'),
+    tile('Avg. delay', delay(s.avg_delay_ms), s.max_delay_ms == null ? 'due → dispatched' : `worst ${delay(s.max_delay_ms)}`, tag('Exectly.at', 'exectly')),
+    tile('Dispatch failures', s.dispatch_failed || 0, 'refused by GitHub', tag('Exectly.at', 'exectly')),
   );
+  tiles._stats = s;
+  cardLoop(tiles);
+  return tiles;
 }
 
-/** Exectly's schedule on or off: a push button with a LED. */
-/** How long an icon button's symbol glows after a click (see .glow in style.css). */
-const GLOW_MS = 450;
+/** How long each face of a card that takes turns stays up, and its fade (see .turns in style.css). */
+const TURN_MS = 7000;
+const TURN_FADE_MS = 350;
+/** A title too long for its card waits this long, slides to its end, and is back by TITLE_BACK_MS. */
+const TITLE_WAIT_MS = 1200;
+const TITLE_BACK_MS = 4200;
 
-// Icon buttons' symbols glow and fade when clicked.
-document.addEventListener('click', (e) => {
-  const b = e.target.closest?.('.btn.icon-btn, .inline-icon');
-  if (!b || b.disabled) return;
-  b.classList.remove('glow');
-  void b.offsetWidth; // restart the animation on a quick second click
-  b.classList.add('glow');
-  setTimeout(() => b.classList.remove('glow'), GLOW_MS);
-});
-
-function enabledButton(s) {
-  const btn = h(
-    'button',
-    {
-      class: 'btn icon-btn power',
-      type: 'button',
-      'aria-pressed': String(s.enabled),
-      'aria-label': s.enabled ? 'Schedule on: pause it' : 'Schedule off: resume it',
-      disabled: !s.can_write,
-      title: s.can_write ? (s.enabled ? 'On: click to pause this schedule' : 'Off: click to resume this schedule') : 'You need write access',
-    },
-    icon('power', 'glyph'),
-  );
-  btn.addEventListener('click', async () => {
-    const enabled = !s.enabled;
-    btn.classList.add('busy');
-    btn.setAttribute('aria-pressed', String(enabled)); // the icon's colour answers right away
-    try {
-      // The page redraws after, so it waits for the click's glow to finish.
-      await Promise.all([api(`/schedules/${s.id}`, { method: 'PATCH', body: { enabled } }), new Promise((r) => setTimeout(r, GLOW_MS))]);
-      toast(enabled ? 'Resumed' : 'Paused');
-      route();
-    } catch (e) {
-      btn.setAttribute('aria-pressed', String(s.enabled));
-      btn.classList.remove('busy');
-      toast(e.message, 'bad');
+/**
+ * Every TURN_MS: cards given faces (takeTurns) show their next one, together,
+ * and any tagged title too long for its card slides across to show its end
+ * and back. Stops once the cards leave the page.
+ */
+function cardLoop(tiles) {
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let seen = false;
+  const scrollTitles = () => {
+    for (const win of tiles.querySelectorAll('.win')) {
+      const ttl = win.firstElementChild;
+      ttl.style.transition = 'none';
+      ttl.style.transform = 'none';
+      void ttl.offsetWidth;
+      ttl.style.transition = '';
+      const over = ttl.scrollWidth - win.clientWidth;
+      win.classList.toggle('fits', over <= 0);
+      if (over <= 0 || still) continue;
+      setTimeout(() => (ttl.style.transform = `translateX(${-over}px)`), TITLE_WAIT_MS);
+      setTimeout(() => (ttl.style.transform = 'none'), TITLE_BACK_MS);
     }
+  };
+  requestAnimationFrame(function first() {
+    if (!tiles.isConnected) return void requestAnimationFrame(first);
+    seen = true;
+    scrollTitles();
   });
-  return btn;
+  const timer = setInterval(() => {
+    if (!tiles.isConnected) return seen && clearInterval(timer);
+    const turning = [...tiles.children].filter((c) => c._faces);
+    if (!turning.length) return scrollTitles();
+    for (const c of turning) c.classList.add('fading');
+    setTimeout(() => {
+      for (const c of turning) showFace(c, (c._face + 1) % c._faces.length);
+      scrollTitles();
+    }, still ? 0 : TURN_FADE_MS);
+  }, TURN_MS);
+}
+
+/** Gives a stat card faces ([title, value, caption]) to take turns with; the first shows now. */
+function takeTurns(card, faces) {
+  const sub = card.querySelector('.s');
+  const dots = faces.map(() => h('i', {}));
+  sub.replaceChildren(h('span', { class: 'turn-text' }), h('span', { class: 'turn-dots', 'aria-hidden': 'true' }, dots));
+  card._faces = faces;
+  card._dots = dots;
+  card.classList.add('turns');
+  showFace(card, 0);
+}
+
+function showFace(card, i) {
+  const [title, value, caption] = card._faces[i];
+  card._face = i;
+  card.querySelector('.ttl').replaceChildren(title);
+  card.querySelector('.v').replaceChildren(value);
+  card.querySelector('.turn-text').replaceChildren(caption);
+  card._dots.forEach((d, j) => d.classList.toggle('on', j === i));
+  card.classList.remove('fading');
+}
+
+/** "+1h 4m" */
+function lateShort(ms) {
+  const m = Math.round(ms / 60_000);
+  return m < 60 ? `+${m}m` : `+${Math.floor(m / 60)}h${m % 60 ? ` ${m % 60}m` : ''}`;
+}
+
+/**
+ * While GitHub's own cron ran these workflows recently (`g`, see cronSummary),
+ * Exectly's card takes turns between its delay and its dispatch failures, and
+ * the last card is GitHub's: its delay, then the runs it missed.
+ */
+function githubTurns(tiles, g) {
+  if (!g) return;
+  const s = tiles._stats;
+  const [, , ours, theirs] = tiles.children;
+  takeTurns(ours, [
+    ['Avg. delay', delay(s.avg_delay_ms), s.max_delay_ms == null ? 'due → dispatched' : `worst ${delay(s.max_delay_ms)}`],
+    ['Dispatch failures', String(s.dispatch_failed || 0), 'refused by GitHub'],
+  ]);
+  theirs.querySelector('.tag').replaceWith(tag('GitHub cron'));
+  takeTurns(theirs, [
+    ['Avg. delay', h('span', { class: 'warn-text' }, lateShort(g.avg_late_ms)), `over ${g.runs} runs`],
+    ['Missed runs', h('span', { class: 'warn-text' }, g.due ? `${Math.round((100 * g.skipped) / g.due)}%` : '—'), `${g.skipped} of ${g.due} due`],
+  ]);
 }
 
 /** A delay, in the warning colour once it's a minute or more. */
