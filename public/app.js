@@ -490,14 +490,19 @@ async function syncRows(tbody, rows, animate) {
   const motion = animate && !matchMedia('(prefers-reduced-motion: reduce)').matches;
   const old = new Map([...tbody.children].map((tr) => [tr.dataset.key, tr]));
   const keys = new Set(rows.map((tr) => tr.dataset.key));
+  // A fade-out left over from an update this one replaced: undo it, so no row stays invisible.
+  for (const tr of old.values()) if (tr._fade) (tr._fade.cancel(), (tr._fade = null));
   const leaving = [...old].filter(([k]) => !keys.has(k)).map(([, tr]) => tr);
   if (motion && leaving.length) {
-    await Promise.all(leaving.map((tr) => tr.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 140, easing: 'ease-in', fill: 'forwards' }).finished.catch(() => {})));
+    for (const tr of leaving) tr._fade = tr.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 140, easing: 'ease-in', fill: 'forwards' });
+    await Promise.all(leaving.map((tr) => tr._fade.finished.catch(() => {})));
     if (gen !== tbody._gen) return; // a newer update took over
   }
   const before = new Map();
   if (motion) for (const [k, tr] of old) if (keys.has(k)) before.set(k, tr.getBoundingClientRect().top);
   tbody.replaceChildren(...rows);
+  // Rows that faded out may be shown again later (they're kept per repo): make them visible again.
+  for (const tr of leaving) if (tr._fade) (tr._fade.cancel(), (tr._fade = null));
   if (!motion) return;
   let entering = 0;
   for (const tr of rows) {
