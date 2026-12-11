@@ -1221,7 +1221,7 @@ async function renderWorkflows(seq, login, show, force = false) {
 }
 
 /** What the Schedule column says: Exectly's schedule, GitHub's own cron, or nothing. */
-function scheduleCell(w, sched, canRun) {
+function scheduleCell(w, sched, canRun, removeCron) {
   if (sched)
     return h(
       'div',
@@ -1231,7 +1231,13 @@ function scheduleCell(w, sched, canRun) {
         {},
         h('a', { class: 'sched-link', href: `#/s/${sched.id}`, title: `${sched.description} · ${sched.cron} · ${sched.timezone}` }, sched.description),
         h('span', { class: 'sub' }, sched.enabled ? ['next ', when(sched.next_run_at, sched.timezone)] : sched.paused_reason || 'paused'),
-        w?.crons.length > 0 && h('span', { class: 'sub warn-text', title: `GitHub cron (UTC): ${w.crons.join(', ')}` }, 'GitHub’s cron runs it too'),
+        w?.crons.length > 0 &&
+          h(
+            'span',
+            { class: 'sub warn-text', title: `GitHub cron (UTC): ${w.crons.join(', ')}` },
+            'GitHub’s cron runs it too',
+            removeCron && [' · ', h('button', { class: 'link-btn', type: 'button', title: 'Take GitHub’s schedule: trigger out of the workflow file, now that Exectly runs it', onclick: removeCron }, 'remove it')],
+          ),
       ),
     );
   if (w.crons.length) {
@@ -1278,7 +1284,7 @@ function workflowRow(repo, w, sched) {
         w.events.length ? ' · ' + w.events.map(eventLabel).join(', ') : '',
       ),
     ),
-    h('td', {}, scheduleCell(w, sched, canRun)),
+    h('td', {}, scheduleCell(w, sched, canRun, canEdit && w.dispatchable && (() => openEditDialog(repo, w, 'remove_schedule')))),
     h('td', {}, ghRunPill(w.last_run), w.last_run && h('span', { class: 'sub' }, when(w.last_run.created_at), ` · ${eventLabel(w.last_run.event)}`)),
     rowActions(
       sched && enabledButton(sched),
@@ -1293,16 +1299,15 @@ function workflowRow(repo, w, sched) {
             withDispatch(repo, w, 'Schedule', () => (location.hash = newScheduleHref(repo, w, ghCron)));
           },
           title: ghCron ? `Schedule it on Exectly, prefilled with its GitHub cron (${ghCron}, UTC)` : 'Run it on a schedule',
-        }, ghCron ? 'Move cron' : 'Schedule')) ||
-      (canEdit && w.dispatchable && sched && w.crons.length > 0 &&
-        h('button', { class: 'btn small', type: 'button', title: 'Take GitHub’s schedule: trigger out of the workflow file, now that Exectly runs it', onclick: () => openEditDialog(repo, w, 'remove_schedule') }, 'Remove cron')),
+        }, ghCron ? 'Move here' : 'Schedule')),
     ),
   );
 }
 
-/** The row's buttons, each in its own slot so they line up from row to row. */
+/** The row's buttons in two equal places, filled from the right. */
 function rowActions(...buttons) {
-  return h('td', { class: 'row-actions' }, h('div', { class: 'slots' }, buttons.map((b) => b || h('span'))));
+  const shown = buttons.filter(Boolean);
+  return h('td', { class: 'row-actions' }, h('div', { class: 'slots' }, shown.length === 1 ? h('span') : null, shown));
 }
 
 /** A schedule shown before (or without) its workflow's details from GitHub. */
@@ -1313,7 +1318,7 @@ function scheduledOnlyRow(repo, s, why) {
     h('td', {}, h('a', { class: 'name', href: `#/s/${s.id}` }, s.workflow_name), h('span', { class: 'sub' }, `${repo.full_name} · ${why}`)),
     h('td', {}, scheduleCell(null, s, false)),
     h('td', {}, runPill(s.last_run)),
-    rowActions(enabledButton(s), null, null),
+    rowActions(enabledButton(s)),
   );
 }
 
