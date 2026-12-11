@@ -35,6 +35,7 @@ export interface GhRun {
   status: string | null;
   conclusion: string | null;
   head_branch: string | null;
+  head_sha?: string;
   html_url: string;
   run_number: number;
   run_attempt?: number;

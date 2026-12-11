@@ -433,9 +433,16 @@ const ICONS = {
   overview: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
   workflows: '<rect x="3.5" y="4" width="7" height="6" rx="1.5"/><rect x="13.5" y="14" width="7" height="6" rx="1.5"/><path d="M7 10v3a3 3 0 0 0 3 3h3.5"/>',
   all: '<rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/>',
+  // Workflow row buttons.
+  run: '<path d="M8.5 5.5v13l10-6.5z"/>',
+  power: '<path d="M12 3.5v8"/><path d="M7.05 6.8a7 7 0 1 0 9.9 0"/>',
+  schedule: '<circle cx="12" cy="13.5" r="7"/><path d="M12 13.5v-3.5"/><path d="M10 3h4"/><path d="M12 3v3.5"/><path d="M18.2 7.3l1.3-1.3"/>',
+  // A bolt: make GitHub's late cron run on time.
+  move: '<path d="M13 3v7h6l-8 11v-7H5l8-11z"/>',
+  trash: '<path d="M4.5 7h15"/><path d="M9.5 7V4.5h5V7"/><path d="M6.5 7l1 12.5h9l1-12.5"/><path d="M10 11v5"/><path d="M14 11v5"/>',
 };
-function icon(name) {
-  const el = h('span', { class: 'nav-icon', 'aria-hidden': 'true' });
+function icon(name, cls = 'nav-icon') {
+  const el = h('span', { class: cls, 'aria-hidden': 'true' });
   el.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${ICONS[name]}</svg>`;
   return el;
 }
@@ -803,31 +810,103 @@ function statTiles(s) {
 }
 
 /** Exectly's schedule on or off: a push button with a LED. */
+/** How long an icon button's symbol glows after a click (see .glow in style.css). */
+const GLOW_MS = 450;
+
+// Icon buttons' symbols glow and fade when clicked.
+document.addEventListener('click', (e) => {
+  const b = e.target.closest?.('.btn.icon-btn, .inline-icon');
+  if (!b || b.disabled) return;
+  b.classList.remove('glow');
+  void b.offsetWidth; // restart the animation on a quick second click
+  b.classList.add('glow');
+  setTimeout(() => b.classList.remove('glow'), GLOW_MS);
+});
+
 function enabledButton(s) {
   const btn = h(
     'button',
-    { class: 'btn small led-btn', type: 'button', 'aria-pressed': String(s.enabled), disabled: !s.can_write, title: s.can_write ? (s.enabled ? 'On: click to pause this schedule' : 'Off: click to resume this schedule') : 'You need write access' },
-    h('span', { class: 'led', 'aria-hidden': 'true' }),
-    s.enabled ? 'On' : 'Off',
+    {
+      class: 'btn icon-btn power',
+      type: 'button',
+      'aria-pressed': String(s.enabled),
+      'aria-label': s.enabled ? 'Schedule on: pause it' : 'Schedule off: resume it',
+      disabled: !s.can_write,
+      title: s.can_write ? (s.enabled ? 'On: click to pause this schedule' : 'Off: click to resume this schedule') : 'You need write access',
+    },
+    icon('power', 'glyph'),
   );
   btn.addEventListener('click', async () => {
     const enabled = !s.enabled;
-    btn.disabled = true;
-    btn.setAttribute('aria-pressed', String(enabled)); // the LED answers right away
+    btn.classList.add('busy');
+    btn.setAttribute('aria-pressed', String(enabled)); // the icon's colour answers right away
     try {
-      await api(`/schedules/${s.id}`, { method: 'PATCH', body: { enabled } });
+      // The page redraws after, so it waits for the click's glow to finish.
+      await Promise.all([api(`/schedules/${s.id}`, { method: 'PATCH', body: { enabled } }), new Promise((r) => setTimeout(r, GLOW_MS))]);
       toast(enabled ? 'Resumed' : 'Paused');
       route();
     } catch (e) {
       btn.setAttribute('aria-pressed', String(s.enabled));
-      btn.disabled = false;
+      btn.classList.remove('busy');
       toast(e.message, 'bad');
     }
   });
   return btn;
 }
 
-function runsTable(runs, withWorkflow) {
+/** A delay, in the warning colour once it's a minute or more. */
+function delayText(ms) {
+  if (ms == null) return '—';
+  return h('span', { class: ms >= 60_000 ? 'warn-text' : '' }, delay(ms));
+}
+
+/**
+ * A schedule's runs: Exectly's, and the ones GitHub started from the
+ * workflow's own cron (`ghRuns`, before it was moved here), newest first.
+ * Where GitHub's runs end and Exectly's begin, a line marks the move.
+ */
+function runsTable(runs, withWorkflow, ghRuns = []) {
+  const items = [
+    ...runs.map((r) => ({ t: r.scheduled_for, r })),
+    ...ghRuns.map((g) => ({ t: g.due_at ?? g.created_at, g })),
+  ].sort((a, b) => b.t - a.t);
+  const cols = withWorkflow ? 5 : 4;
+  const rows = [];
+  let seenGh = false;
+  for (const [i, it] of items.entries()) {
+    if (it.g && !seenGh && i > 0 && items[i - 1].r) {
+      rows.push(h('tr', { class: 'moved' }, h('td', { colspan: cols }, h('span', {}, 'Moved to Exectly.at'))));
+    }
+    seenGh ||= !!it.g;
+    if (it.g) {
+      const g = it.g;
+      rows.push(
+        h(
+          'tr',
+          {},
+          h('td', {}, runPill(g)),
+          withWorkflow && h('td', {}),
+          h('td', { class: 'num' }, when(g.due_at ?? g.created_at)),
+          h('td', { class: 'num' }, delayText(g.late_ms)),
+          h('td', {}, tag('GitHub cron')),
+        ),
+      );
+      continue;
+    }
+    const r = it.r;
+    rows.push(
+      h(
+        'tr',
+        {},
+        h('td', {}, runPill(r), r.error && h('span', { class: 'sub' }, r.error)),
+        withWorkflow &&
+          h('td', {}, h('a', { class: 'name', href: `#/s/${r.schedule_id}` }, r.workflow_name), h('span', { class: 'sub' }, `${r.owner}/${r.repo}`)),
+        h('td', { class: 'num' }, when(r.scheduled_for)),
+        h('td', { class: 'num' }, r.kind === 'schedule' ? delayText(r.dispatched_at - r.scheduled_for) : '—'),
+        h('td', {}, r.kind === 'manual' ? tag('Run now') : tag('Exectly.at', 'exectly')),
+      ),
+    );
+  }
   return h(
     'div',
     { class: 'table-wrap' },
@@ -839,24 +918,52 @@ function runsTable(runs, withWorkflow) {
         {},
         h('tr', {}, h('th', {}, 'Result'), withWorkflow && h('th', {}, 'Workflow'), h('th', {}, 'Due'), h('th', {}, 'Delay'), h('th', {}, 'Trigger')),
       ),
-      h(
-        'tbody',
-        {},
-        runs.map((r) =>
-          h(
-            'tr',
-            {},
-            h('td', {}, runPill(r), r.error && h('span', { class: 'sub' }, r.error)),
-            withWorkflow &&
-              h('td', {}, h('a', { class: 'name', href: `#/s/${r.schedule_id}` }, r.workflow_name), h('span', { class: 'sub' }, `${r.owner}/${r.repo}`)),
-            h('td', { class: 'num' }, when(r.scheduled_for)),
-            h('td', { class: 'num' }, r.kind === 'schedule' ? delay(r.dispatched_at - r.scheduled_for) : '—'),
-            h('td', { class: 'muted' }, r.kind === 'manual' ? 'manual' : 'schedule'),
-          ),
-        ),
-      ),
+      h('tbody', {}, rows),
     ),
   );
+}
+
+/** "12 Nov" */
+function shortDate(t) {
+  return new Date(t).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+}
+
+function median(xs) {
+  if (!xs.length) return null;
+  const a = [...xs].sort((x, y) => x - y);
+  const m = a.length >> 1;
+  return a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2;
+}
+
+/**
+ * Side by side: how GitHub's own cron ran this workflow, and how Exectly has.
+ * Shown once GitHub has run it from its cron at least once.
+ */
+function beforeAfter(gh, runs) {
+  if (!gh?.runs?.length) return null;
+  const ours = runs.filter((r) => r.kind === 'schedule');
+  const sent = ours.filter((r) => !r.error);
+  const ourDelay = median(sent.map((r) => r.dispatched_at - r.scheduled_for));
+  const ghLate = gh.median_late_ms;
+  const ghTile = tile(
+    "GitHub's cron",
+    ghLate == null ? '—' : h('span', { class: ghLate >= 60_000 ? 'warn-text' : 'good-text' }, ghLate >= 60_000 ? `${lateBy(ghLate)} late` : delay(ghLate)),
+    [
+      `median of ${gh.runs.length} runs`,
+      gh.from && gh.to ? `, ${shortDate(gh.from)} – ${shortDate(gh.to)}` : '',
+      gh.due ? ` · ${gh.skipped} of ${gh.due} due times skipped` : '',
+    ].join(''),
+  );
+  const ourTile = tile(
+    'Exectly.at',
+    ourDelay == null ? '—' : h('span', { class: ourDelay >= 60_000 ? 'warn-text' : 'good-text' }, delay(ourDelay)),
+    ours.length
+      ? `median of ${ours.length} runs since ${shortDate(ours[ours.length - 1].scheduled_for)}${
+          ours.length > sent.length ? ` · ${ours.length - sent.length} refused by GitHub` : ''
+        }`
+      : 'no scheduled runs yet',
+  );
+  return h('div', { class: 'compare' }, ghTile, ourTile);
 }
 
 // ---------- workflows & runs overview (live from GitHub) ----------
@@ -1408,7 +1515,7 @@ function scheduleCell(w, sched, canRun, removeCron) {
             'span',
             { class: 'sub warn-text', title: `GitHub cron (UTC): ${w.crons.join(', ')}` },
             'GitHub’s cron runs it too',
-            removeCron && [' · ', h('button', { class: 'link-btn', type: 'button', title: 'Take GitHub’s schedule: trigger out of the workflow file, now that Exectly runs it', onclick: removeCron }, 'remove it')],
+            removeCron && h('button', { class: 'inline-icon', type: 'button', 'aria-label': 'Remove GitHub’s cron', title: 'Remove GitHub’s cron: take the schedule: trigger out of the workflow file, now that Exectly runs it', onclick: removeCron }, icon('trash', 'glyph')),
           ),
       ),
     );
@@ -1462,17 +1569,18 @@ function workflowRow(repo, w, sched) {
       sched && enabledButton(sched),
       (canRun && !sched &&
         h('a', {
-          class: 'btn small',
+          class: `btn icon-btn ${ghCron ? 'move' : 'schedule'}`,
+          'aria-label': ghCron ? 'Move GitHub’s cron to Exectly' : 'Schedule',
           href: newScheduleHref(repo, w, ghCron),
           onclick: (ev) => {
             if (w.dispatchable) return;
             ev.preventDefault();
             withDispatch(repo, w, 'Schedule', () => (location.hash = newScheduleHref(repo, w, ghCron)));
           },
-          title: ghCron ? `Schedule it on Exectly, prefilled with its GitHub cron (${ghCron}, UTC)` : 'Run it on a schedule',
-        }, ghCron ? 'Move here' : 'Schedule')),
+          title: ghCron ? `Move GitHub’s cron to Exectly: schedule it here, prefilled with ${ghCron} (UTC)` : 'Schedule it',
+        }, icon(ghCron ? 'move' : 'schedule', 'glyph'))),
       // Run now always last, on the right.
-      canRun && h('button', { class: 'btn small', type: 'button', title: 'Start it now, on a branch you pick', onclick: () => withDispatch(repo, w, 'Run now', (wf) => openRunDialog(repo, wf)) }, 'Run now'),
+      canRun && h('button', { class: 'btn icon-btn', type: 'button', 'aria-label': 'Run now', title: 'Run now, on a branch you pick', onclick: () => withDispatch(repo, w, 'Run now', (wf) => openRunDialog(repo, wf)) }, icon('run', 'glyph')),
     ),
   );
 }
@@ -1480,7 +1588,6 @@ function workflowRow(repo, w, sched) {
 /** The row's buttons in two equal places, filled from the right. */
 function rowActions(...buttons) {
   const shown = buttons.filter(Boolean);
-  for (const b of shown) b.classList.add('key');
   return h('td', { class: 'row-actions' }, h('div', { class: 'slots' }, shown.length === 1 ? h('span') : null, shown));
 }
 
@@ -2045,7 +2152,7 @@ function collectInputs(box) {
 
 async function renderSchedule(seq, id) {
   shell(null, h('div', { class: 'loading' }, 'Loading…'));
-  const [{ schedule: s, runs }] = await Promise.all([api(`/schedules/${id}`), loadRepos()]);
+  const [{ schedule: s, runs, github }] = await Promise.all([api(`/schedules/${id}`), loadRepos()]);
   if (seq !== renderSeq) return;
 
   const act = (label, fn, cls = '') =>
@@ -2112,9 +2219,10 @@ async function renderSchedule(seq, id) {
       tile('Next run', s.enabled ? when(s.next_run_at, s.timezone) : 'paused', s.enabled && s.next_run_at ? absTime(s.next_run_at, s.timezone) : ''),
       tile('Last run', runPill(s.last_run), s.last_run ? absTime(s.last_run.dispatched_at) : ''),
     ),
+    beforeAfter(github, runs),
     s.can_write && h('div', { class: 'card' }, h('h2', {}, 'Settings'), scheduleForm({ schedule: s })),
     h('h2', {}, 'Runs'),
-    runs.length ? runsTable(runs, false) : h('p', { class: 'muted' }, 'No runs yet.'),
+    runs.length || github?.runs?.length ? runsTable(runs, false, github?.runs) : h('p', { class: 'muted' }, 'No runs yet.'),
   );
 }
 

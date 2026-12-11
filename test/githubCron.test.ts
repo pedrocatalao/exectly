@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { githubCron, withLateness } from '../src/githubCron.ts';
+import { cronHistory, githubCron, withLateness } from '../src/githubCron.ts';
 import type { Run } from '../src/live.ts';
 
 const run = (over: Partial<Run>): Run => ({
@@ -32,4 +32,30 @@ test('runs from a GitHub cron get how late they started; others stay as they are
   );
   assert.equal(runs[0].late_ms, 21 * 60_000);
   assert.equal('late_ms' in runs[1], false);
+});
+
+test("GitHub's cron history: each run against the cron of its commit, with the due times it skipped", () => {
+  const at = (s: string) => Date.parse(s);
+  // Newest first, as GitHub lists them. Every 2 hours at :17 until commit b, then 3 a.m. daily.
+  const runs = [
+    { ...run({ id: 4, created_at: at('2026-12-06T03:30:00Z') }), head_sha: 'b' },
+    { ...run({ id: 3, created_at: at('2026-12-05T10:49:00Z') }), head_sha: 'a' },
+    { ...run({ id: 2, created_at: at('2026-12-05T01:00:00Z') }), head_sha: 'a' },
+    { ...run({ id: 1, created_at: at('2026-12-04T17:03:00Z') }), head_sha: 'a' },
+  ];
+  const h = cronHistory(runs, new Map([['a', ['17 */2 * * *']], ['b', ['0 3 * * *']]]));
+  assert.deepEqual(h.runs.map((r) => r.late_ms! / 60_000), [30, 32, 43, 46]);
+  assert.equal(new Date(h.runs[1].due_at!).toISOString(), '2026-12-05T10:17:00.000Z');
+  // Due at 16:17 on the 4th, then every 2 h to 10:17 on the 5th (9 more), then 3:00 on the 6th.
+  assert.equal(h.due, 11);
+  assert.equal(h.skipped, 7);
+  assert.equal(h.median_late_ms, 37.5 * 60_000);
+  assert.equal(new Date(h.from!).toISOString(), '2026-12-04T16:17:00.000Z');
+  assert.equal(h.to, at('2026-12-06T03:30:00Z'));
+});
+
+test("a run whose commit's file had no cron goes unmeasured", () => {
+  const h = cronHistory([{ ...run({ created_at: Date.parse('2026-12-05T10:49:00Z') }), head_sha: 'x' }], new Map());
+  assert.equal(h.runs[0].late_ms, null);
+  assert.deepEqual([h.due, h.skipped, h.median_late_ms, h.from], [0, 0, null, null]);
 });

@@ -3,14 +3,14 @@
 import { type Access, type RepoAccess, findRepo, getAccess, reposKey, requireWrite } from './access.ts';
 import { type Session, getSession } from './auth.ts';
 import { CronError, describeCron, isValidTimeZone, nextRun, nextRuns, parseCron } from './cron.ts';
-import { githubCron, withLateness } from './githubCron.ts';
+import { type CronHistory, cronHistory, githubCron, withLateness } from './githubCron.ts';
 import { type Dispatchable, armClock, dispatchSchedule, recordRuns } from './dispatcher.ts';
 import type { Env } from './env.ts';
 import { GitHubError, dispatchWorkflow, gh, installationToken } from './github.ts';
 import { HttpError, decodeBase64Utf8, encodeBase64Utf8, json } from './util.ts';
 import { type GhRun, toRun } from './live.ts';
 import { EditError, type WorkflowChange, applyChange } from './workflowEdit.ts';
-import { listDispatchable, listWorkflows } from './workflows.ts';
+import { dispatchInfo, listDispatchable, listWorkflows } from './workflows.ts';
 
 const MAX_INPUTS = 25;
 
@@ -400,8 +400,61 @@ async function loadSchedule(env: Env, access: Access, id: number): Promise<Sched
 
 async function getSchedule(env: Env, access: Access, id: number): Promise<Response> {
   const row = await loadSchedule(env, access, id);
-  const runs = await env.DB.prepare(`SELECT * FROM runs WHERE schedule_id = ? ORDER BY dispatched_at DESC LIMIT 50`).bind(id).all<RunRow>();
-  return json({ schedule: toApi(row, access), runs: runs.results });
+  const [runs, github] = await Promise.all([
+    env.DB.prepare(`SELECT * FROM runs WHERE schedule_id = ? ORDER BY dispatched_at DESC LIMIT 50`).bind(id).all<RunRow>(),
+    // The page still opens if GitHub can't be asked; it just shows Exectly's runs.
+    githubCronRuns(env, findRepo(access, row.repo_id), row.workflow_id, row.workflow_path).catch((e) => {
+      console.error('GitHub cron runs', e);
+      return null;
+    }),
+  ]);
+  return json({ schedule: toApi(row, access), runs: runs.results, github });
+}
+
+/** GitHub's own cron runs read per page: one page, the latest 100. */
+const CRON_RUNS = 100;
+/** The workflow file is read at most at this many commits; older runs go unmeasured. */
+const CRON_COMMITS = 20;
+const CRON_RUNS_CACHE_SECONDS = 60;
+
+/**
+ * The runs GitHub started from the workflow's own cron (before it was moved
+ * to Exectly, or while both ran it), each against the cron the file had at
+ * that run's commit. Cached a minute per workflow.
+ */
+async function githubCronRuns(env: Env, repo: RepoAccess, workflowId: number, path: string): Promise<CronHistory> {
+  const cache = typeof caches === 'undefined' ? null : caches.default;
+  const key = new Request(`${env.APP_URL}/__cache/cron-runs/${repo.id}/${workflowId}`);
+  const hit = cache && (await cache.match(key));
+  if (hit) return hit.json();
+
+  const token = await installationToken(env, repo.installation_id);
+  const base = `/repos/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.name)}`;
+  const list = await gh<{ workflow_runs: GhRun[] }>(token, 'GET', `${base}/actions/workflows/${workflowId}/runs?event=schedule&per_page=${CRON_RUNS}`);
+  const runs = list.workflow_runs.map((r) => ({ ...toRun(r), head_sha: r.head_sha }));
+  const shas = [...new Set(runs.map((r) => r.head_sha).filter((s): s is string => !!s))].slice(0, CRON_COMMITS);
+  const cronsAt = new Map(await Promise.all(shas.map(async (sha) => [sha, await cronsAtCommit(env, token, repo, path, sha)] as const)));
+  const data = cronHistory(runs, cronsAt);
+  if (cache) await cache.put(key, new Response(JSON.stringify(data), { headers: { 'cache-control': `max-age=${CRON_RUNS_CACHE_SECONDS}` } }));
+  return data;
+}
+
+/** The crons in a workflow file at one commit. A commit never changes, so this is cached for good. */
+async function cronsAtCommit(env: Env, token: string, repo: RepoAccess, path: string, sha: string): Promise<string[]> {
+  const cache = typeof caches === 'undefined' ? null : caches.default;
+  const key = new Request(`${env.APP_URL}/__cache/crons-at/${repo.id}/${sha}/${encodeURIComponent(path)}`);
+  const hit = cache && (await cache.match(key));
+  if (hit) return hit.json();
+  const file = `/repos/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.name)}/contents/${path.split('/').map(encodeURIComponent).join('/')}`;
+  let crons: string[] = [];
+  try {
+    const f = await gh<{ content: string }>(token, 'GET', `${file}?ref=${sha}`);
+    crons = dispatchInfo(decodeBase64Utf8(f.content)).crons;
+  } catch (e) {
+    if (!(e instanceof GitHubError && e.status === 404)) throw e; // the file wasn't there at that commit
+  }
+  if (cache) await cache.put(key, new Response(JSON.stringify(crons), { headers: { 'cache-control': 'max-age=31536000, immutable' } }));
+  return crons;
 }
 
 function validCron(cron: unknown, tz: unknown): { cron: string; timezone: string } {
