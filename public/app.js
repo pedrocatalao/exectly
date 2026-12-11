@@ -1288,7 +1288,6 @@ function workflowRow(repo, w, sched) {
     h('td', {}, ghRunPill(w.last_run), w.last_run && h('span', { class: 'sub' }, when(w.last_run.created_at), ` · ${eventLabel(w.last_run.event)}`)),
     rowActions(
       sched && enabledButton(sched),
-      canRun && h('button', { class: 'btn small', type: 'button', title: 'Start it now, on a branch you pick', onclick: () => withDispatch(repo, w, 'Run now', (wf) => openRunDialog(repo, wf)) }, 'Run now'),
       (canRun && !sched &&
         h('a', {
           class: 'btn small',
@@ -1300,6 +1299,8 @@ function workflowRow(repo, w, sched) {
           },
           title: ghCron ? `Schedule it on Exectly, prefilled with its GitHub cron (${ghCron}, UTC)` : 'Run it on a schedule',
         }, ghCron ? 'Move here' : 'Schedule')),
+      // Run now always last, on the right.
+      canRun && h('button', { class: 'btn small', type: 'button', title: 'Start it now, on a branch you pick', onclick: () => withDispatch(repo, w, 'Run now', (wf) => openRunDialog(repo, wf)) }, 'Run now'),
     ),
   );
 }
