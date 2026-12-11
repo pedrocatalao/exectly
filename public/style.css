@@ -477,3 +477,7 @@ td a.name + .pill { margin-left: 0.4rem; vertical-align: 0.1em; }
 .dd-opt.selected { font-weight: 650; color: var(--accent); }
 .dd-opt.disabled { opacity: 0.5; cursor: default; }
 .dd-empty { padding: 0.5rem 0.6rem; color: var(--muted); }
+
+/* "Show older", under the Overview's activity. */
+.more-row { display: flex; justify-content: center; margin: 0.75rem 0 0.25rem; }
+.more-row[hidden] { display: none; }

@@ -48,6 +48,7 @@ export async function handleApi(req: Request, env: Env, url: URL): Promise<Respo
   if ((m = /^\/repos\/(\d+)\/workflows$/.exec(path)) && method === 'GET') return repoWorkflows(env, access, Number(m[1]));
   if ((m = /^\/repos\/(\d+)\/branches$/.exec(path)) && method === 'GET') return repoBranches(env, access, Number(m[1]));
   if ((m = /^\/repos\/(\d+)\/actions$/.exec(path)) && method === 'GET') return repoActions(env, access, Number(m[1]), url.searchParams.has('refresh'));
+  if ((m = /^\/repos\/(\d+)\/runs$/.exec(path)) && method === 'GET') return olderRuns(env, access, Number(m[1]), Number(url.searchParams.get('before')));
   if ((m = /^\/repos\/(\d+)\/workflows\/(\d+)\/dispatch$/.exec(path)) && method === 'POST')
     return dispatchNow(req, env, session, access, Number(m[1]), Number(m[2]));
   if ((m = /^\/repos\/(\d+)\/workflows\/(\d+)\/edit$/.exec(path)) && method === 'POST')
@@ -188,6 +189,45 @@ async function repoActions(env: Env, access: Access, repoId: number, refresh: bo
     await cache.put(cacheKey, new Response(JSON.stringify(data), { headers: { 'cache-control': `max-age=${OVERVIEW_CACHE_SECONDS}` } }));
   }
   return withRepo(data, repo);
+}
+
+/** Older runs, read a page at a time for the Overview's "Show older". */
+const OLDER_RUNS = 100;
+/** The workflow files read per page to measure GitHub's cron runs against the cron they had. */
+const OLDER_COMMITS = 10;
+
+/**
+ * A repo's runs created before `before` (ms), newest first. GitHub's own cron
+ * runs get `late_ms`, measured against the cron in the workflow file at the
+ * run's commit, since the cron may have changed or gone since.
+ */
+async function olderRuns(env: Env, access: Access, repoId: number, before: number): Promise<Response> {
+  if (!Number.isFinite(before) || before <= 0) throw new HttpError(400, 'before must be a time in ms');
+  const repo = findRepo(access, repoId);
+  const token = await installationToken(env, repo.installation_id);
+  const base = `/repos/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.name)}`;
+  const created = encodeURIComponent(`<${new Date(before).toISOString()}`);
+  const list = await gh<{ workflow_runs: GhRun[] }>(token, 'GET', `${base}/actions/runs?per_page=${OLDER_RUNS}&created=${created}`);
+
+  const runs = list.workflow_runs.map(toRun);
+  const fileAt = (r: GhRun) => {
+    const path = (r.path || '').split('@')[0];
+    return r.event === 'schedule' && r.head_sha && path.startsWith('.github/workflows/') ? { path, sha: r.head_sha } : null;
+  };
+  const wanted = new Map<string, { path: string; sha: string }>();
+  for (const r of list.workflow_runs) {
+    const f = fileAt(r);
+    if (f && wanted.size < OLDER_COMMITS) wanted.set(`${f.path}@${f.sha}`, f);
+  }
+  const crons = new Map(
+    await Promise.all([...wanted].map(async ([k, f]) => [k, await cronsAtCommit(env, token, repo, f.path, f.sha).catch(() => [])] as const)),
+  );
+  const out = runs.map((r, i) => {
+    const f = fileAt(list.workflow_runs[i]);
+    const c = f && crons.get(`${f.path}@${f.sha}`);
+    return c ? withLateness([r], new Map([[r.workflow_id, c]]))[0] : r;
+  });
+  return json({ runs: out, more: list.workflow_runs.length === OLDER_RUNS });
 }
 
 async function withRepo(data: Record<string, unknown>, repo: RepoAccess): Promise<Response> {

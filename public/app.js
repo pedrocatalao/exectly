@@ -607,12 +607,48 @@ async function renderOverview(seq, login, status, force = false) {
   const repoByName = () => new Map(repos.map((r) => [r.full_name, r]));
   const runsByRepo = new Map();
   const errors = new Map();
+  // "Show older" reads further back, a page per repo at a time, and shows 100 more rows.
+  const olderByRepo = new Map();
+  const noOlder = new Set(); // repos read back to their first run
+  let limit = 100;
+  const runsOf = (repo) => {
+    const recent = runsByRepo.get(repo.id) || [];
+    const older = olderByRepo.get(repo.id) || [];
+    if (!older.length) return recent;
+    const seen = new Set(recent.map((r) => r.id));
+    return [...recent, ...older.filter((r) => !seen.has(r.id))];
+  };
+  const more = h('button', { class: 'btn more-btn', type: 'button', onclick: () => showOlder() }, 'Show older');
+  const moreRow = h('div', { class: 'more-row' }, more);
+  const showOlder = async () => {
+    more.disabled = true;
+    more.textContent = 'Loading…';
+    limit += 100;
+    const want = repos.filter((r) => !noOlder.has(r.id) && runsByRepo.has(r.id));
+    await Promise.all(
+      want.map(async (repo) => {
+        const mine = runsOf(repo);
+        const before = mine.length ? Math.min(...mine.map((r) => r.created_at)) : Date.now();
+        try {
+          const page = await api(`/repos/${repo.id}/runs?before=${before}`);
+          olderByRepo.set(repo.id, [...(olderByRepo.get(repo.id) || []), ...page.runs]);
+          if (!page.more) noOlder.add(repo.id);
+        } catch (e) {
+          toast(`${repo.full_name}: ${e.message}`, 'bad');
+        }
+      }),
+    );
+    if (seq !== renderSeq) return;
+    more.disabled = false;
+    more.textContent = 'Show older';
+    draw();
+  };
   const draw = (animate = false) => {
     if (!repos.length) {
       running.replaceChildren(h('p', { class: 'muted' }, 'Nothing running.'));
       return activity.replaceChildren(noReposCard(allRepos));
     }
-    const all = repos.flatMap((repo) => (runsByRepo.get(repo.id) || []).map((run) => ({ repo, run, ours: ourRun.get(run.id) })));
+    const all = repos.flatMap((repo) => runsOf(repo).map((run) => ({ repo, run, ours: ourRun.get(run.id) })));
     const now = all.filter((x) => x.run.status !== 'completed').sort((a, b) => b.run.created_at - a.run.created_at);
     running.replaceChildren(
       now.length
@@ -623,9 +659,10 @@ async function renderOverview(seq, login, status, force = false) {
     const failedDispatches = status === 'all' || status === 'failed'
       ? refused.filter((r) => byName.has(`${r.owner}/${r.repo}`)).map((r) => ({ repo: byName.get(`${r.owner}/${r.repo}`), refused: r, at: r.dispatched_at }))
       : [];
-    const rows = [...all.filter((x) => runMatches(x.run, status)).map((x) => ({ ...x, at: x.run.created_at })), ...failedDispatches]
-      .sort((a, b) => b.at - a.at)
-      .slice(0, 100);
+    const matching = [...all.filter((x) => runMatches(x.run, status)).map((x) => ({ ...x, at: x.run.created_at })), ...failedDispatches].sort((a, b) => b.at - a.at);
+    const rows = matching.slice(0, limit);
+    // More to show: rows past the limit, or a repo not yet read back to its first run.
+    moreRow.hidden = !(matching.length > limit || repos.some((r) => runsByRepo.has(r.id) && !noOlder.has(r.id)));
     const firstError = errors.values().next().value;
     banner.replaceChildren(errors.size ? h('div', { class: 'banner warn' }, `Could not read ${errors.size} ${errors.size === 1 ? 'repository' : 'repositories'}: ${firstError}`) : '');
     if (!rows.length) {
@@ -633,7 +670,7 @@ async function renderOverview(seq, login, status, force = false) {
       return activity.replaceChildren(banner, h('p', { class: 'muted' }, progress.busy ? 'Loading runs…' : 'No runs match.'));
     }
     if (!activity.contains(table)) {
-      activity.replaceChildren(banner, table);
+      activity.replaceChildren(banner, table, moreRow);
       animate = false;
     }
     syncRows(tbody, rows.map(activityRow), animate);
