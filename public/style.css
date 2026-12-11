@@ -22,6 +22,12 @@
   --glass: color-mix(in srgb, var(--surface) 78%, transparent);
   --top-h: 61px; /* the sticky top bar's height */
   --mono: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace;
+  /* hi-fi push buttons: face gradient, the edge they sit on, the top's shine */
+  --key-top: #ffffff;
+  --key-bottom: #e9edee;
+  --key-edge: #c3cacc;
+  --key-shine: rgb(255 255 255 / 0.9);
+  --led-off: #c9d0d2;
   color-scheme: light;
 }
 
@@ -45,6 +51,11 @@
     --info: #84adff;
     --info-soft: #172449;
     --shadow: none;
+    --key-top: #283135;
+    --key-bottom: #1b2225;
+    --key-edge: #0b0f10;
+    --key-shine: rgb(255 255 255 / 0.07);
+    --led-off: #3a4549;
     color-scheme: dark;
   }
 }
@@ -307,11 +318,29 @@ html:not(.signed-in) #app > .boot { display: none; }
 .tag { display: inline-block; padding: 0.05rem 0.45rem; border-radius: 5px; font-size: 0.78rem; background: var(--surface-2); border: 1px solid var(--border); color: var(--muted); white-space: nowrap; }
 td.row-actions { white-space: nowrap; }
 /* Two equal places, right-aligned. */
-td.row-actions .slots { display: grid; grid-template-columns: repeat(2, 6.25rem); gap: 0.35rem; justify-content: end; }
-td.row-actions .slots .btn { width: 100%; justify-content: center; text-align: center; padding-inline: 0.4rem; }
-.led-btn { display: inline-flex; align-items: center; gap: 0.45rem; }
-.led { width: 8px; height: 8px; border-radius: 50%; background: var(--border); box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.15); transition: background 0.2s, box-shadow 0.2s; }
-.led-btn[aria-pressed='true'] .led { background: var(--good); box-shadow: 0 0 0 3px color-mix(in srgb, var(--good) 22%, transparent), 0 0 8px var(--good); }
+td.row-actions .slots { display: grid; grid-template-columns: repeat(2, 5.75rem); gap: 0.35rem; justify-content: end; }
+/* Hi-fi keys: small spaced capitals on a raised face that goes down when pressed. */
+td.row-actions .slots .btn {
+  width: 100%; justify-content: center; text-align: center; padding: 0.4rem 0.4rem 0.35rem;
+  font-size: 0.68rem; font-weight: 700; letter-spacing: 0.09em; text-transform: uppercase;
+  background: linear-gradient(180deg, var(--key-top), var(--key-bottom));
+  border: 1px solid var(--key-edge); border-radius: 6px;
+  box-shadow: inset 0 1px 0 var(--key-shine), 0 2px 0 var(--key-edge), 0 3px 5px rgb(0 0 0 / 0.14);
+  transform: translateY(0); transition: transform 0.06s ease-out, box-shadow 0.06s ease-out, filter 0.15s;
+}
+td.row-actions .slots .btn:hover { filter: brightness(1.03); }
+td.row-actions .slots .btn:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow: inset 0 1px 3px rgb(0 0 0 / 0.18), 0 0 0 var(--key-edge);
+}
+/* A latched key (On) stays a little down. */
+td.row-actions .slots .btn[aria-pressed='true']:not(:active) {
+  transform: translateY(1px);
+  box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.1), 0 1px 0 var(--key-edge), 0 1px 2px rgb(0 0 0 / 0.1);
+}
+.led-btn { display: inline-flex; align-items: center; gap: 0.5rem; }
+.led { width: 14px; height: 4px; border-radius: 1px; background: var(--led-off); box-shadow: inset 0 1px 1px rgb(0 0 0 / 0.25); transition: background 0.15s, box-shadow 0.15s; }
+.led-btn[aria-pressed='true'] .led { background: var(--good); box-shadow: 0 0 4px var(--good), 0 0 10px color-mix(in srgb, var(--good) 60%, transparent); }
 .chips.filters { align-items: center; margin: 0 0 1rem; }
 .chip.on { background: var(--accent-soft); border-color: var(--accent); }
 a.chip { text-decoration: none; }
@@ -383,7 +412,7 @@ td a.name + .pill { margin-left: 0.4rem; vertical-align: 0.1em; }
 .table-wrap.sticky-head table { table-layout: fixed; min-width: 760px; }
 .table-wrap.sticky-head th:nth-child(2) { width: 30%; }
 .table-wrap.sticky-head th:nth-child(3) { width: 9.5rem; }
-.table-wrap.sticky-head th:nth-child(4) { width: 14.5rem; }
+.table-wrap.sticky-head th:nth-child(4) { width: 13.5rem; }
 .table-wrap.sticky-head td:not(.row-actions) { overflow: hidden; }
 .table-wrap.sticky-head td .sub,
 .table-wrap.sticky-head .sched-link { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
