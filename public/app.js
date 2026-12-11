@@ -947,6 +947,51 @@ function githubTurns(tiles, g) {
   ]);
 }
 
+/** Exectly's schedule on or off: a power button, green when on, red when off. */
+/** How long an icon button's symbol glows after a click (see .glow in style.css). */
+const GLOW_MS = 450;
+
+// Icon buttons' symbols glow and fade when clicked.
+document.addEventListener('click', (e) => {
+  const b = e.target.closest?.('.btn.icon-btn, .inline-icon');
+  if (!b || b.disabled) return;
+  b.classList.remove('glow');
+  void b.offsetWidth; // restart the animation on a quick second click
+  b.classList.add('glow');
+  setTimeout(() => b.classList.remove('glow'), GLOW_MS);
+});
+
+function enabledButton(s) {
+  const btn = h(
+    'button',
+    {
+      class: 'btn icon-btn power',
+      type: 'button',
+      'aria-pressed': String(s.enabled),
+      'aria-label': s.enabled ? 'Schedule on: pause it' : 'Schedule off: resume it',
+      disabled: !s.can_write,
+      title: s.can_write ? (s.enabled ? 'On: click to pause this schedule' : 'Off: click to resume this schedule') : 'You need write access',
+    },
+    icon('power', 'glyph'),
+  );
+  btn.addEventListener('click', async () => {
+    const enabled = !s.enabled;
+    btn.classList.add('busy');
+    btn.setAttribute('aria-pressed', String(enabled)); // the icon's colour answers right away
+    try {
+      // The page redraws after, so it waits for the click's glow to finish.
+      await Promise.all([api(`/schedules/${s.id}`, { method: 'PATCH', body: { enabled } }), new Promise((r) => setTimeout(r, GLOW_MS))]);
+      toast(enabled ? 'Resumed' : 'Paused');
+      route();
+    } catch (e) {
+      btn.setAttribute('aria-pressed', String(s.enabled));
+      btn.classList.remove('busy');
+      toast(e.message, 'bad');
+    }
+  });
+  return btn;
+}
+
 /** A delay, in the warning colour once it's a minute or more. */
 function delayText(ms) {
   if (ms == null) return '—';
