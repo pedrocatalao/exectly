@@ -943,7 +943,7 @@ function githubTurns(tiles, g) {
   theirs.querySelector('.tag').replaceWith(tag('GitHub cron'));
   takeTurns(theirs, [
     ['Avg. delay', h('span', { class: 'warn-text' }, lateShort(g.avg_late_ms)), `over ${g.runs} runs`],
-    ['Missed runs', h('span', { class: 'warn-text' }, g.due ? `${Math.round((100 * g.skipped) / g.due)}%` : '—'), `${g.skipped} of ${g.due} due`],
+    ['Missed runs', h('span', { class: 'warn-text' }, g.due ? `${Math.round((100 * g.skipped) / g.due)}%` : '—'), `${g.skipped} of ${g.due} skipped`],
   ]);
 }
 
