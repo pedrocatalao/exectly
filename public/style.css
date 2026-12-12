@@ -557,7 +557,7 @@ main:has(> .home) { padding: 1rem 1.25rem 1.25rem; }
 .wf-item .slots { display: grid; grid-template-columns: repeat(3, 2rem); gap: 0.3rem; flex: none; }
 
 /* Right: runs. */
-.runs-pane .table-wrap { overflow: visible; background: none; }
+.runs-pane .table-wrap { overflow: visible; background: none; border: 0; border-radius: 0; box-shadow: none; } /* the pane is its frame */
 .runs-pane thead th { position: sticky; top: 0; z-index: 1; background: var(--surface); }
 .runs-pane.one-wf .wf-col { display: none; }
 .runs-pane td.num .sub { display: block; color: var(--muted); font-size: 0.8rem; }
