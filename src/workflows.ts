@@ -203,3 +203,56 @@ export async function listDispatchable(env: Env, token: string, repoId: number, 
     .filter((w) => w.state === 'active' && w.dispatchable)
     .map(({ id, name, path, inputs }) => ({ id, name, path, inputs }));
 }
+
+/** A job of a workflow file, for the run flow: what it waits for and its steps. */
+export interface FlowJob {
+  /** The key under `jobs:`. */
+  id: string;
+  /** Its `name:` (expressions left as written), or the key. */
+  name: string;
+  needs: string[];
+  /** A job that calls a reusable workflow (`uses:` on the job): its steps are in that workflow. */
+  uses: string | null;
+  /** It runs once per matrix combination. */
+  matrix: boolean;
+  /** Its steps' labels, the way GitHub names them. */
+  steps: string[];
+}
+
+/** The jobs of a workflow file, in file order. Empty when it can't be read. */
+export function flowJobs(yamlText: string): FlowJob[] {
+  let doc: unknown;
+  try {
+    doc = parse(yamlText);
+  } catch {
+    return [];
+  }
+  const jobs = doc && typeof doc === 'object' ? (doc as Record<string, unknown>).jobs : null;
+  if (!jobs || typeof jobs !== 'object' || Array.isArray(jobs)) return [];
+  const ids = new Set(Object.keys(jobs));
+  return Object.entries(jobs as Record<string, unknown>).map(([id, raw]) => {
+    const j = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+    const needs = (typeof j.needs === 'string' ? [j.needs] : Array.isArray(j.needs) ? j.needs : []).filter(
+      (n): n is string => typeof n === 'string' && ids.has(n) && n !== id,
+    );
+    const strategy = j.strategy && typeof j.strategy === 'object' ? (j.strategy as Record<string, unknown>) : {};
+    const steps = Array.isArray(j.steps) ? j.steps.map(stepLabel) : [];
+    return {
+      id,
+      name: typeof j.name === 'string' && j.name.trim() ? j.name.trim() : id,
+      needs,
+      uses: typeof j.uses === 'string' ? j.uses : null,
+      matrix: strategy.matrix != null,
+      steps,
+    };
+  });
+}
+
+/** "Checkout", "Run actions/checkout@v4", "Run npm ci": a step's `name:`, else what it runs, as GitHub labels it. */
+function stepLabel(raw: unknown): string {
+  const s = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  if (typeof s.name === 'string' && s.name.trim()) return s.name.trim();
+  if (typeof s.uses === 'string') return `Run ${s.uses}`;
+  if (typeof s.run === 'string') return `Run ${s.run.trim().split('\n')[0]}`;
+  return 'Step';
+}

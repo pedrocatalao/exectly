@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { dispatchInfo } from '../src/workflows.ts';
+import { dispatchInfo, flowJobs } from '../src/workflows.ts';
 
 test('on: as string, list and map', () => {
   assert.equal(dispatchInfo('on: workflow_dispatch\njobs: {}').dispatchable, true);
@@ -48,4 +48,40 @@ test('reads triggers and GitHub schedule crons', () => {
   assert.equal(info.dispatchable, false);
   assert.deepEqual(dispatchInfo('on: [push, workflow_dispatch]\njobs: {}').events, ['push', 'workflow_dispatch']);
   assert.deepEqual(dispatchInfo('on: pull_request\njobs: {}').events, ['pull_request']);
+});
+
+test('flowJobs reads jobs, needs, matrix and step labels in file order', () => {
+  const yaml = `
+on: push
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          npm ci
+          npm run lint
+  test:
+    name: Test
+    needs: lint
+    strategy:
+      matrix:
+        node: [20, 22]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+  deploy:
+    needs: [test, lint, nope]
+    uses: ./.github/workflows/deploy.yml
+`;
+  assert.deepEqual(flowJobs(yaml), [
+    { id: 'lint', name: 'lint', needs: [], uses: null, matrix: false, steps: ['Run actions/checkout@v4', 'Run npm ci'] },
+    { id: 'test', name: 'Test', needs: ['lint'], uses: null, matrix: true, steps: ['Checkout'] },
+    { id: 'deploy', name: 'deploy', needs: ['test', 'lint'], uses: './.github/workflows/deploy.yml', matrix: false, steps: [] },
+  ]);
+});
+
+test('flowJobs gives nothing for a file it cannot read', () => {
+  assert.deepEqual(flowJobs('jobs: ['), []);
+  assert.deepEqual(flowJobs('on: push'), []);
 });

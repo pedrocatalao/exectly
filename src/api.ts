@@ -10,7 +10,7 @@ import { GitHubError, dispatchWorkflow, gh, installationToken } from './github.t
 import { HttpError, decodeBase64Utf8, encodeBase64Utf8, json } from './util.ts';
 import { type GhRun, toRun } from './live.ts';
 import { EditError, type WorkflowChange, applyChange } from './workflowEdit.ts';
-import { dispatchInfo, listDispatchable, listWorkflows } from './workflows.ts';
+import { type FlowJob, dispatchInfo, flowJobs, listDispatchable, listWorkflows } from './workflows.ts';
 
 const MAX_INPUTS = 25;
 
@@ -49,6 +49,9 @@ export async function handleApi(req: Request, env: Env, url: URL): Promise<Respo
   if ((m = /^\/repos\/(\d+)\/branches$/.exec(path)) && method === 'GET') return repoBranches(env, access, Number(m[1]));
   if ((m = /^\/repos\/(\d+)\/actions$/.exec(path)) && method === 'GET') return repoActions(env, access, Number(m[1]), url.searchParams.has('refresh'));
   if ((m = /^\/repos\/(\d+)\/runs$/.exec(path)) && method === 'GET') return olderRuns(env, access, Number(m[1]), Number(url.searchParams.get('before')));
+  if ((m = /^\/repos\/(\d+)\/runs\/(\d+)\/flow$/.exec(path)) && method === 'GET')
+    return runFlow(env, access, Number(m[1]), Number(m[2]), Number(url.searchParams.get('attempt')) || null);
+  if ((m = /^\/repos\/(\d+)\/flow$/.exec(path)) && method === 'GET') return workflowFlow(env, access, Number(m[1]), url.searchParams.get('path') ?? '');
   if ((m = /^\/repos\/(\d+)\/workflows\/(\d+)\/dispatch$/.exec(path)) && method === 'POST')
     return dispatchNow(req, env, session, access, Number(m[1]), Number(m[2]));
   if ((m = /^\/repos\/(\d+)\/workflows\/(\d+)\/edit$/.exec(path)) && method === 'POST')
@@ -229,6 +232,133 @@ async function olderRuns(env: Env, access: Access, repoId: number, before: numbe
     return c ? withLateness([r], new Map([[r.workflow_id, c]]))[0] : r;
   });
   return json({ runs: out, more: list.workflow_runs.length === OLDER_RUNS });
+}
+
+// ---- run flow ----
+
+/** A job of a run, with its steps, as the run flow shows it. */
+interface FlowRunJob {
+  id: number;
+  name: string;
+  status: string;
+  conclusion: string | null;
+  started_at: number | null;
+  completed_at: number | null;
+  html_url: string;
+  steps: { number: number; name: string; status: string; conclusion: string | null; started_at: number | null; completed_at: number | null }[];
+}
+
+interface GhJob {
+  id: number;
+  name: string;
+  status: string;
+  conclusion: string | null;
+  started_at: string | null;
+  completed_at: string | null;
+  html_url: string;
+  steps?: { number: number; name: string; status: string; conclusion: string | null; started_at?: string | null; completed_at?: string | null }[];
+}
+
+const time = (t: string | null | undefined) => (t ? Date.parse(t) : null);
+
+function toJob(j: GhJob): FlowRunJob {
+  return {
+    id: j.id,
+    name: j.name,
+    status: j.status,
+    conclusion: j.conclusion,
+    started_at: time(j.started_at),
+    completed_at: time(j.completed_at),
+    html_url: j.html_url,
+    steps: (j.steps ?? []).map((s) => ({
+      number: s.number,
+      name: s.name,
+      status: s.status,
+      conclusion: s.conclusion,
+      started_at: time(s.started_at),
+      completed_at: time(s.completed_at),
+    })),
+  };
+}
+
+/** Workflow files the flow reads: the repo's own, not dynamic ones (Dependabot, Pages…). */
+const isWorkflowFile = (path: string) => path.startsWith('.github/workflows/') && !path.includes('..');
+
+/**
+ * The jobs of a workflow file at `ref` (a commit, or a blob sha for the default
+ * branch). Kept in D1 after the first read: a file at a commit never changes.
+ */
+async function jobsAt(env: Env, repo: RepoAccess, path: string, ref: string, read: () => Promise<string | null>): Promise<FlowJob[]> {
+  const row = await env.DB.prepare('SELECT jobs_json FROM workflow_jobs WHERE repo_id = ? AND path = ? AND ref = ?')
+    .bind(repo.id, path, ref)
+    .first<{ jobs_json: string }>();
+  if (row) return JSON.parse(row.jobs_json);
+  const text = await read();
+  const jobs = text === null ? [] : flowJobs(text);
+  await env.DB.prepare('INSERT OR REPLACE INTO workflow_jobs (repo_id, path, ref, jobs_json) VALUES (?, ?, ?, ?)')
+    .bind(repo.id, path, ref, JSON.stringify(jobs))
+    .run();
+  return jobs;
+}
+
+const fileUrl = (repo: RepoAccess, path: string) =>
+  `/repos/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.name)}/contents/${path.split('/').map(encodeURIComponent).join('/')}`;
+
+/** null when the file wasn't there. */
+async function readFile(token: string, url: string): Promise<string | null> {
+  try {
+    return decodeBase64Utf8((await gh<{ content: string }>(token, 'GET', url)).content);
+  } catch (e) {
+    if (e instanceof GitHubError && e.status === 404) return null;
+    throw e;
+  }
+}
+
+/**
+ * A run's flow: the jobs of its workflow file as it was at the run's commit,
+ * and the jobs and steps GitHub ran. A finished run's flow is kept in D1, so
+ * it's read from GitHub once per attempt.
+ */
+async function runFlow(env: Env, access: Access, repoId: number, runId: number, attempt: number | null): Promise<Response> {
+  const repo = findRepo(access, repoId);
+  if (attempt) {
+    const kept = await env.DB.prepare('SELECT flow_json FROM run_jobs WHERE run_id = ? AND attempt = ? AND repo_id = ?')
+      .bind(runId, attempt, repo.id)
+      .first<{ flow_json: string }>();
+    if (kept) return json(JSON.parse(kept.flow_json));
+  }
+  const token = await installationToken(env, repo.installation_id);
+  const base = `/repos/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.name)}`;
+  const [run, list] = await Promise.all([
+    gh<GhRun>(token, 'GET', `${base}/actions/runs/${runId}`),
+    gh<{ jobs: GhJob[] }>(token, 'GET', `${base}/actions/runs/${runId}/jobs?per_page=100`),
+  ]);
+  const path = (run.path || '').split('@')[0];
+  const sha = run.head_sha;
+  const jobs = isWorkflowFile(path) && sha ? await jobsAt(env, repo, path, sha, () => readFile(token, `${fileUrl(repo, path)}?ref=${sha}`)) : [];
+  const flow = { run: toRun(run), path, jobs, run_jobs: list.jobs.map(toJob) };
+  if (run.status === 'completed') {
+    await env.DB.prepare('INSERT OR REPLACE INTO run_jobs (run_id, attempt, repo_id, flow_json) VALUES (?, ?, ?, ?)')
+      .bind(run.id, run.run_attempt ?? 1, repo.id, JSON.stringify(flow))
+      .run();
+  }
+  return json(flow);
+}
+
+/** A workflow's jobs as its file is on the default branch, before a run is picked. */
+async function workflowFlow(env: Env, access: Access, repoId: number, path: string): Promise<Response> {
+  if (!isWorkflowFile(path)) throw new HttpError(400, 'path must be a file in .github/workflows');
+  const repo = findRepo(access, repoId);
+  const token = await installationToken(env, repo.installation_id);
+  // The workflows overview keeps each file's blob sha: the jobs are kept under it.
+  const cached = await env.DB.prepare('SELECT sha FROM workflow_cache WHERE repo_id = ? AND path = ?').bind(repo.id, path).first<{ sha: string }>();
+  const base = `/repos/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.name)}`;
+  const jobs = cached
+    ? await jobsAt(env, repo, path, cached.sha, async () =>
+        decodeBase64Utf8((await gh<{ content: string }>(token, 'GET', `${base}/git/blobs/${cached.sha}`)).content),
+      )
+    : flowJobs((await readFile(token, fileUrl(repo, path))) ?? '');
+  return json({ path, jobs });
 }
 
 async function withRepo(data: Record<string, unknown>, repo: RepoAccess): Promise<Response> {
