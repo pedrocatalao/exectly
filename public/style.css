@@ -492,7 +492,7 @@ main:has(> .home) { padding: 1rem 1.25rem 1.25rem; }
 .nav-item .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin: 0; } /* not the form label's gap */
 .nav-item img { width: 22px; height: 22px; border-radius: 50%; flex: none; }
 .nav-item:hover { background: color-mix(in srgb, var(--surface-2) 70%, transparent); color: var(--text); text-decoration: none; }
-.nav-item.on { background: var(--surface-2); color: var(--text); }
+.nav-item.on { color: var(--text); }
 .nav-item.on .nav-icon { color: var(--brand); }
 .nav-item .owner { color: var(--muted); font-weight: 450; }
 .nav-item.add { flex: none; padding: 0.75rem 0.85rem; font-weight: 500; white-space: nowrap; border-top: 1px solid var(--border); }
@@ -519,7 +519,27 @@ main:has(> .home) { padding: 1rem 1.25rem 1.25rem; }
 .home.kbd .wfs-pane.kbd-active .wf-item.on,
 .home.kbd .nav-pane.kbd-active .col.kbd-col .nav-item.on { box-shadow: inset 3px 0 0 var(--cursor); }
 .home.kbd .runs-pane.kbd-active tr.kbd-cursor td:first-child { box-shadow: inset 3px 0 0 var(--cursor); }
-.wf-item.on { background: var(--surface-2); }
+/* What's selected, in any list (and the run picked in the activity table): a slow, soft wave of light across its row. */
+.nav-item.on, .wf-item.on, .runs-pane tr.kbd-cursor {
+  /* The band has the blue of the active pane's header, a little softer, fading out over about three
+     rows' width each side. It starts and ends out of sight (the image is five rows
+     wide), so each pass drifts in from the left and out to the right, and the
+     restart doesn't show. 36s keeps the drift as slow as before over the longer way. */
+  background: linear-gradient(100deg,
+    var(--surface-2) 20%,
+    color-mix(in srgb, var(--info) 3%, var(--surface-2)) 32%,
+    color-mix(in srgb, var(--info) 8%, var(--surface-2)) 42%,
+    color-mix(in srgb, var(--info) 11%, var(--surface-2)) 50%,
+    color-mix(in srgb, var(--info) 8%, var(--surface-2)) 58%,
+    color-mix(in srgb, var(--info) 3%, var(--surface-2)) 68%,
+    var(--surface-2) 80%);
+  background-size: 500% 100%;
+  animation: selected-wave 36s linear infinite;
+}
+@keyframes selected-wave { from { background-position: 100% 0; } to { background-position: 0% 0; } }
+@media (prefers-reduced-motion: reduce) { .nav-item.on, .wf-item.on, .runs-pane tr.kbd-cursor { animation: none; } }
+/* The picked run's cells stay see-through, so the row's wave shows across them. */
+.runs-pane tr.kbd-cursor:hover td { background: none; }
 .wf-top, .wf-bot { display: flex; justify-content: space-between; gap: 0.75rem; min-width: 0; }
 .wf-top { align-items: center; }
 .wf-bot { align-items: flex-start; }

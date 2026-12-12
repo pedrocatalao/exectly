@@ -534,6 +534,8 @@ function renderSignedOut() {
 
 /** Narrow screens show one pane at a time (see .home[data-level] in style.css). */
 const narrowScreen = matchMedia('(max-width: 1099px)');
+// Crossing into or out of one pane at a time shows rows again, which restarts their wave.
+narrowScreen.addEventListener('change', () => state.home && requestAnimationFrame(() => syncWaves(state.home.root)));
 
 /**
  * Everything on one page: the figures on top, then three panes. On the left
@@ -544,6 +546,14 @@ const narrowScreen = matchMedia('(max-width: 1099px)');
  * Exectly's schedules and dispatches from its database. Picking something
  * changes the hash, and the page redraws in place from what it has.
  */
+/** Put every selected row's wave on one clock (the page's), so a redraw that
+ * re-inserts the row carries on the wave instead of restarting it. */
+function syncWaves(root) {
+  for (const el of root.querySelectorAll('.wf-item.on, .nav-item.on, tr.kbd-cursor')) {
+    for (const a of el.getAnimations()) if (a.animationName === 'selected-wave' && a.startTime !== 0) a.startTime = 0;
+  }
+}
+
 /** Mark the search's matches in the workflows' names and repo/file lines. */
 function markMatches(items, needle) {
   if (!window.CSS?.highlights || typeof Highlight === 'undefined') return;
@@ -697,7 +707,7 @@ async function renderHome(seq, sel, force = false) {
   // --- the keyboard ---
   let activePane = null; // 'nav' | 'wfs' | 'runs', once a key picks one
   let navCol = 'orgs'; // the left pane's column the arrows move in
-  let runKey = null; // the run the arrows are on (runs aren't selected, just highlighted)
+  let runKey = null; // the run picked in the activity table, by the arrows or a click (it waves like a selection)
   let keyMoved = false;
   /** Select from a key: no history entry, and the figures wait until the keys stop. */
   const kbSelect = (next) => {
@@ -808,6 +818,8 @@ async function renderHome(seq, sel, force = false) {
     root.classList.remove('kbd');
     activePane = pane === navPane ? 'nav' : pane === wfPane ? 'wfs' : 'runs';
     if (activePane === 'nav') navCol = ev.target.closest('.col.repos') ? 'repos' : 'orgs';
+    const tr = activePane === 'runs' && ev.target.closest('tbody tr[data-key]');
+    if (tr) runKey = tr.dataset.key;
     showCursor();
   };
   const autoPick = (items) => {
@@ -1228,6 +1240,14 @@ async function renderHome(seq, sel, force = false) {
     onKey,
   };
   root.addEventListener('pointerdown', onPointer);
+  // A row that's re-inserted, or shown again (another pane on a narrow screen), starts its animation over.
+  let waveQueued = false;
+  const waveSoon = () => {
+    if (waveQueued) return;
+    waveQueued = true;
+    requestAnimationFrame(() => ((waveQueued = false), syncWaves(root)));
+  };
+  new MutationObserver(waveSoon).observe(root, { subtree: true, childList: true, attributes: true, attributeFilter: ['class', 'data-level'] });
 
   drawToggles();
   drawAll();
