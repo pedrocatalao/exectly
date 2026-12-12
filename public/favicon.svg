@@ -1,14 +1,13 @@
 <!-- Exectly mark: the source for every icon. Rebuild them with branding/build-icons.py. -->
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-<defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#cfeaff"/><stop offset="1" stop-color="#5aa9ff"/></linearGradient></defs>
-<circle cx="256" cy="256" r="256" fill="url(#bg)"/>
-<circle cx="256.0" cy="32.0" r="10" fill="#f0213f" stroke="#fff" stroke-width="8" paint-order="stroke"/>
-<circle cx="480.0" cy="256.0" r="10" fill="#f0213f" stroke="#fff" stroke-width="8" paint-order="stroke"/>
-<circle cx="314.0" cy="39.6" r="10" fill="#f0213f" stroke="#fff" stroke-width="8" paint-order="stroke"/>
-<circle cx="368.0" cy="62.0" r="10" fill="#f0213f" stroke="#fff" stroke-width="8" paint-order="stroke"/>
-<circle cx="414.4" cy="97.6" r="10" fill="#f0213f" stroke="#fff" stroke-width="8" paint-order="stroke"/>
-<circle cx="450.0" cy="144.0" r="10" fill="#f0213f" stroke="#fff" stroke-width="8" paint-order="stroke"/>
-<circle cx="472.4" cy="198.0" r="10" fill="#f0213f" stroke="#fff" stroke-width="8" paint-order="stroke"/>
+<circle cx="256" cy="256" r="256" fill="#fff"/>
+<rect x="251" y="20" width="10" height="30" rx="5" fill="#18181c" transform="rotate(0 256 256)"/>
+<rect x="251" y="20" width="10" height="30" rx="5" fill="#18181c" transform="rotate(15 256 256)"/>
+<rect x="251" y="20" width="10" height="30" rx="5" fill="#18181c" transform="rotate(30 256 256)"/>
+<rect x="251" y="20" width="10" height="30" rx="5" fill="#18181c" transform="rotate(45 256 256)"/>
+<rect x="251" y="20" width="10" height="30" rx="5" fill="#18181c" transform="rotate(60 256 256)"/>
+<rect x="251" y="20" width="10" height="30" rx="5" fill="#18181c" transform="rotate(75 256 256)"/>
+<rect x="251" y="20" width="10" height="30" rx="5" fill="#18181c" transform="rotate(90 256 256)"/>
 <g transform="translate(0 16) translate(256 360) scale(1.2) translate(-256 -360)">
 <path d="M146 112 Q200 150 256 150 Q312 150 366 112 C382 186 390 236 384 280 L128 280 C122 236 130 186 146 112 Z" fill="#18181c"/>
 <ellipse cx="256" cy="312" rx="122" ry="92" fill="#18181c"/>
@@ -32,4 +31,5 @@
 <line x1="256" y1="256" x2="305.2" y2="72.5" stroke="#f0213f" stroke-width="16" stroke-linecap="round"/>
 <circle cx="256" cy="256" r="22" fill="#fff"/>
 <circle cx="256" cy="256" r="16" fill="#f0213f"/>
+<circle cx="256" cy="256" r="254" fill="none" stroke="#d0d7de" stroke-width="4"/>
 </svg>

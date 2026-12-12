@@ -642,6 +642,12 @@ async function listRuns(env: Env, access: Access, url: URL): Promise<Response> {
   return json({ runs: rows.results });
 }
 
+/** The figures' scope from the query: one account, repo or workflow, or everything (null). */
+function statsScope(url: URL): [number | null, number | null, number | null] {
+  const n = (k: string) => (url.searchParams.get(k) ? Number(url.searchParams.get(k)) : null);
+  return [n('account_id'), n('repo_id'), n('workflow_id')];
+}
+
 /** At most this many scheduled workflows are read from GitHub for its cron figures. */
 const GITHUB_STATS_WORKFLOWS = 20;
 
@@ -651,14 +657,15 @@ const GITHUB_STATS_WORKFLOWS = 20;
  * (see cronSummary). `null` when there's nothing recent to compare.
  */
 async function githubStats(env: Env, access: Access, url: URL): Promise<Response> {
-  const account = url.searchParams.get('account_id');
   const rows = await env.DB.prepare(
     `SELECT DISTINCT repo_id, workflow_id, workflow_path FROM schedules
       WHERE repo_id IN (SELECT value FROM json_each(?1))
         AND (?2 IS NULL OR account_id = ?2)
+        AND (?3 IS NULL OR repo_id = ?3)
+        AND (?4 IS NULL OR workflow_id = ?4)
       LIMIT ${GITHUB_STATS_WORKFLOWS}`,
   )
-    .bind(accessibleIds(access), account ? Number(account) : null)
+    .bind(accessibleIds(access), ...statsScope(url))
     .all<{ repo_id: number; workflow_id: number; workflow_path: string }>();
   const histories = await Promise.all(
     rows.results.map((w) =>
@@ -673,7 +680,6 @@ async function githubStats(env: Env, access: Access, url: URL): Promise<Response
 
 async function stats(env: Env, access: Access, url: URL): Promise<Response> {
   const days = Math.min(Number(url.searchParams.get('days')) || 7, 30);
-  const account = url.searchParams.get('account_id');
   const since = Date.now() - days * 86_400_000;
   const row = await env.DB.prepare(
     `SELECT COUNT(*) AS runs,
@@ -685,9 +691,11 @@ async function stats(env: Env, access: Access, url: URL): Promise<Response> {
        FROM runs r JOIN schedules s ON s.id = r.schedule_id
       WHERE r.dispatched_at >= ?1
         AND s.repo_id IN (SELECT value FROM json_each(?2))
-        AND (?3 IS NULL OR s.account_id = ?3)`,
+        AND (?3 IS NULL OR s.account_id = ?3)
+        AND (?4 IS NULL OR s.repo_id = ?4)
+        AND (?5 IS NULL OR s.workflow_id = ?5)`,
   )
-    .bind(since, accessibleIds(access), account ? Number(account) : null)
+    .bind(since, accessibleIds(access), ...statsScope(url))
     .first();
   return json({ days, ...row });
 }
