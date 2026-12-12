@@ -329,7 +329,7 @@ function goQuietly(href) {
 /** What's selected, from the hash's query. */
 function selFrom(params) {
   const num = (k) => Number(params.get(k)) || null;
-  return { org: params.get('org') || null, repo: num('repo'), wf: num('wf'), show: params.get('show') === 'scheduled' ? 'scheduled' : '', status: params.get('status') || 'all' };
+  return { org: params.get('org') || null, repo: num('repo'), wf: num('wf'), show: params.get('show') === 'scheduled' ? 'scheduled' : '', status: params.get('status') || 'all', q: params.get('q') || '' };
 }
 
 function homeHref(sel) {
@@ -339,6 +339,7 @@ function homeHref(sel) {
   if (sel.wf) q.set('wf', sel.wf);
   if (sel.show) q.set('show', sel.show);
   if (sel.status && sel.status !== 'all') q.set('status', sel.status);
+  if (sel.q) q.set('q', sel.q);
   return '#/' + (q.size ? '?' + q : '');
 }
 
@@ -472,6 +473,7 @@ const ICONS = {
   trash: '<path d="M4.5 7h15"/><path d="M9.5 7V4.5h5V7"/><path d="M6.5 7l1 12.5h9l1-12.5"/><path d="M10 11v5"/><path d="M14 11v5"/>',
   // A schedule's settings.
   gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
+  search: '<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.4-4.4"/>',
   refresh: '<path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 5v6h-6"/>',
   close: '<path d="M6 6l12 12M18 6L6 18"/>',
   back: '<path d="M15 5l-7 7 7 7"/>',
@@ -486,7 +488,7 @@ function icon(name, cls = 'nav-icon') {
  * Page frame: the top bar, with `status` (when the page last updated, and its
  * refresh button) next to the account, and the content below.
  */
-function shell({ status } = {}, ...content) {
+function shell({ status, search } = {}, ...content) {
   const quiet = quietSeq === renderSeq && app.querySelector('main');
   if (quiet && content.length === 1 && content[0]?.classList?.contains('loading')) return;
   const me = state.me;
@@ -494,17 +496,21 @@ function shell({ status } = {}, ...content) {
   app.replaceChildren(
     h(
       'header',
-      { class: 'top' },
-      h('a', { class: 'brand', href: '#/' }, logo(), 'Exectly.at'),
-      h('div', { class: 'spacer' }),
-      status,
+      { class: `top${search ? ' with-search' : ''}` },
+      h('a', { class: 'brand', href: '#/' }, logo(), h('span', { class: 'brand-name' }, 'Exectly.at')),
+      search || h('div', { class: 'spacer' }),
       h(
-        'a',
-        { class: 'user', href: `https://github.com/${me.user.login}`, target: '_blank', rel: 'noopener' },
-        avatar(me.user.avatar_url),
-        h('span', {}, me.user.login),
+        'div',
+        { class: 'top-right' },
+        status,
+        h(
+          'a',
+          { class: 'user', href: `https://github.com/${me.user.login}`, target: '_blank', rel: 'noopener' },
+          avatar(me.user.avatar_url),
+          h('span', {}, me.user.login),
+        ),
+        h('form', { method: 'post', action: '/auth/logout', onsubmit: forgetActions }, h('button', { class: 'btn ghost small' }, 'Sign out')),
       ),
-      h('form', { method: 'post', action: '/auth/logout', onsubmit: forgetActions }, h('button', { class: 'btn ghost small' }, 'Sign out')),
     ),
     h('div', { class: 'layout' }, h('main', {}, permissionBanners(null), content)),
   );
@@ -538,6 +544,38 @@ const narrowScreen = matchMedia('(max-width: 1099px)');
  * Exectly's schedules and dispatches from its database. Picking something
  * changes the hash, and the page redraws in place from what it has.
  */
+/** Mark the search's matches in the workflows' names and repo/file lines. */
+function markMatches(items, needle) {
+  if (!window.CSS?.highlights || typeof Highlight === 'undefined') return;
+  const ranges = [];
+  if (needle) {
+    for (const it of items) {
+      for (const el of it.querySelectorAll('.name, .wf-info > .sub')) {
+        const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+        for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+          const text = n.data.toLowerCase();
+          for (let at = text.indexOf(needle); at >= 0; at = text.indexOf(needle, at + needle.length)) {
+            const r = new Range();
+            r.setStart(n, at);
+            r.setEnd(n, at + needle.length);
+            ranges.push(r);
+          }
+        }
+      }
+    }
+  }
+  CSS.highlights.set('search', new Highlight(...ranges));
+}
+
+// "/" jumps to the workflows search, unless you're typing somewhere or a modal is open.
+document.addEventListener('keydown', (ev) => {
+  if (ev.key !== '/' || ev.metaKey || ev.ctrlKey || ev.altKey) return;
+  if (ev.target.closest?.('input, textarea, select, [contenteditable]') || document.querySelector('dialog[open]')) return;
+  if (!state.home?.root.isConnected) return;
+  ev.preventDefault();
+  state.home.focusSearch();
+});
+
 async function renderHome(seq, sel, force = false) {
   state.home = null;
   if (!state.me.accounts.length) return shell({}, onboarding());
@@ -588,7 +626,7 @@ async function renderHome(seq, sel, force = false) {
   const norm = (x) => {
     const acct = x.org ? state.me.accounts.find((a) => a.login === x.org) : null;
     const repo = x.repo ? filters.shown.find((r) => r.id === x.repo && (!acct || r.account_id === acct.id)) : null;
-    return { org: acct ? acct.login : null, repo: repo ? repo.id : null, wf: x.wf || null, show: x.show || '', status: x.status || 'all' };
+    return { org: acct ? acct.login : null, repo: repo ? repo.id : null, wf: x.wf || null, show: x.show || '', status: x.status || 'all', q: x.q || '' };
   };
   sel = norm(sel);
   const acctOf = () => (sel.org ? state.me.accounts.find((a) => a.login === sel.org) : null);
@@ -602,6 +640,14 @@ async function renderHome(seq, sel, force = false) {
   };
   const repoOf = () => (sel.repo ? filters.shown.find((r) => r.id === sel.repo) : null);
   const shownRepos = () => (repoOf() ? [repoOf()] : inOrg());
+  // The search, over what each workflow shows: its name, org/repo and file.
+  const needle = () => sel.q.trim().toLowerCase();
+  const itemMatches = (it) => !needle() || it.dataset.find.includes(needle());
+  let matchedWfs = null; // the workflows the search leaves, for the runs pane
+  // Typing arms the search's own pick: when one workflow is left, it's selected (autoWf),
+  // and unselected again once the search leaves more. A click disarms it.
+  let armed = false;
+  let autoWf = null;
   // Until GitHub answers, a repo counts as having workflows.
   const hasWorkflows = (r) => !dataFor.has(r.id) || dataFor.get(r.id).workflows.length > 0 || schedules.some((s) => s.repo_id === r.id);
   const wfName = (id) => {
@@ -621,6 +667,8 @@ async function renderHome(seq, sel, force = false) {
     root.querySelector(`.${l}-pane .pane-scroll`)?.scrollTo?.(0, 0);
   };
   const go = (next, lvl) => {
+    armed = false;
+    if ('wf' in next) autoWf = null;
     const href = homeHref(norm({ ...sel, ...next }));
     if (href === (location.hash || '#/')) return void (lvl && setLevel(lvl));
     pendingLevel = lvl || null;
@@ -640,6 +688,41 @@ async function renderHome(seq, sel, force = false) {
       },
       ...kids,
     );
+  /** Show `next` without a new history entry (typing, and the search's own pick). */
+  const quietSelect = (next) => {
+    const href = homeHref(norm(next));
+    history.replaceState(null, '', href);
+    state.homeHref = href;
+    pendingLevel = level; // a narrow screen keeps the pane it shows
+    home.select(next);
+  };
+  const autoPick = (items) => {
+    if (!armed || !needle()) return;
+    const only = items.length === 1 ? Number(items[0].dataset.wf) || null : null;
+    let wf = sel.wf;
+    if (only && (!sel.wf || sel.wf === autoWf)) wf = only;
+    else if (!only && sel.wf && sel.wf === autoWf) wf = null;
+    if (wf === sel.wf) return;
+    autoWf = wf;
+    queueMicrotask(() => alive() && quietSelect({ ...sel, wf }));
+  };
+  const search = h('input', { type: 'search', class: 'search', placeholder: 'Search workflows', 'aria-label': 'Search workflows by name, organization, repository or file', autocomplete: 'off', spellcheck: 'false' });
+  search.addEventListener('input', () => {
+    armed = true;
+    // The search's own pick goes; it comes back if the new search still leaves one workflow.
+    const wf = sel.wf && sel.wf === autoWf ? null : sel.wf;
+    autoWf = null;
+    quietSelect({ ...sel, q: search.value, wf });
+    // On a narrow screen, show the workflows it filters.
+    if (narrowScreen.matches && level === 'nav') setLevel('wfs');
+  });
+  search.addEventListener('keydown', (ev) => {
+    if (ev.key !== 'Escape') return;
+    ev.preventDefault();
+    if (!search.value) return search.blur();
+    search.value = '';
+    search.dispatchEvent(new Event('input'));
+  });
   const backTo = (lvl, label) => h('button', { class: 'btn icon-btn back', type: 'button', 'aria-label': label, title: label, onclick: () => setLevel(lvl) }, icon('back', 'glyph'));
 
   // --- left: organizations and repositories ---
@@ -658,18 +741,29 @@ async function renderHome(seq, sel, force = false) {
     ),
     h('div', { class: 'col repos' }, h('div', { class: 'col-title' }, h('span', {}, 'Repositories'), toggles), repoList),
   );
-  const drawNav = () => {
+  const searchBox = h('label', { class: 'search-box top-search' }, icon('search', 'glyph'), search, h('kbd', { title: 'Press / to search' }, '/'));
+  const drawNav = (animate = false) => {
     orgList.replaceChildren(
       link({ org: null, repo: null, wf: null }, null, `nav-item${sel.org ? '' : ' on'}`, icon('all'), h('span', { class: 'label' }, 'All')),
       ...state.me.accounts.map((a) => link({ org: a.login, repo: null, wf: null }, null, `nav-item${sel.org === a.login ? ' on' : ''}`, avatar(a.avatar_url), h('span', { class: 'label', title: a.login }, a.login))),
     );
+    if (search.value !== sel.q) search.value = sel.q;
     const repos = inOrg().filter(hasWorkflows);
-    repoList.replaceChildren(
-      link({ repo: null, wf: null }, 'wfs', `nav-item${sel.repo ? '' : ' on'}`, h('span', { class: 'label' }, 'All repositories')),
-      ...repos.map((r) =>
-        link({ repo: r.id, wf: null }, 'wfs', `nav-item${sel.repo === r.id ? ' on' : ''}`, h('span', { class: 'label repo-name', title: r.full_name }, h('span', { class: 'owner' }, `${r.owner}/`), r.name)),
-      ),
-      ...(!repos.length && !progress.busy ? [h('p', { class: 'muted small pane-empty' }, allInOrg().length ? 'No repositories with workflows here.' : 'No repositories here yet.')] : []),
+    const keyed = (key, el) => ((el.dataset.key = key), el);
+    // Keyed, so a filter or another organization slides the list like the workflows and runs.
+    syncRows(
+      repoList,
+      [
+        keyed('all', link({ repo: null, wf: null }, 'wfs', `nav-item${sel.repo ? '' : ' on'}`, h('span', { class: 'label' }, 'All repositories'))),
+        ...repos.map((r) =>
+          keyed(
+            String(r.id),
+            link({ repo: r.id, wf: null }, 'wfs', `nav-item${sel.repo === r.id ? ' on' : ''}`, h('span', { class: 'label repo-name', title: r.full_name }, h('span', { class: 'owner' }, `${r.owner}/`), r.name)),
+          ),
+        ),
+        ...(!repos.length && !progress.busy ? [keyed('empty', h('p', { class: 'muted small pane-empty' }, allInOrg().length ? 'No repositories with workflows here.' : 'No repositories here yet.'))] : []),
+      ],
+      animate,
     );
   };
   const drawToggles = () => toggles.replaceChildren(...repoFilterToggles(filters, onToggle));
@@ -722,6 +816,11 @@ async function renderHome(seq, sel, force = false) {
         ...mine.filter((s) => !known.has(s.workflow_id)).map((s) => scheduledItem(repo, s, 'GitHub no longer lists this workflow', showRepo)),
       ];
     }
+    for (const it of items) {
+      const w = data?.workflows.find((x) => x.id === Number(it.dataset.wf));
+      const sc = scheduleFor.get(Number(it.dataset.wf));
+      it.dataset.find = [w?.name || sc?.workflow_name, repo.full_name, (w?.path || sc?.workflow_path || '').replace('.github/workflows/', '')].join(' ').toLowerCase();
+    }
     built.set(repo.id, { data, key, items });
     return items;
   };
@@ -734,13 +833,19 @@ async function renderHome(seq, sel, force = false) {
     scheduledCount.textContent = String(schedules.filter((s) => repos.some((r) => r.id === s.repo_id)).length);
     const shownErrors = repos.filter((r) => errors.has(r.id));
     wfProblems.replaceChildren(shownErrors.length ? h('div', { class: 'banner warn' }, `Could not read ${shownErrors.length} ${shownErrors.length === 1 ? 'repository' : 'repositories'}: ${errors.get(shownErrors[0].id)}`) : '');
-    if (!repos.length) return wfBody.replaceChildren(noReposCard(allInOrg()));
-    const items = repos.flatMap(itemsOf);
+    if (!repos.length) {
+      matchedWfs = needle() ? new Set() : null;
+      autoPick([]);
+      return wfBody.replaceChildren(noReposCard(allInOrg()));
+    }
+    const items = repos.flatMap(itemsOf).filter(itemMatches);
+    matchedWfs = needle() ? new Set(items.map((it) => Number(it.dataset.wf))) : null;
     for (const it of items) it.classList.toggle('on', Number(it.dataset.wf) === sel.wf);
+    autoPick(items);
     if (!items.length) {
       wfList.replaceChildren();
       return wfBody.replaceChildren(
-        h('p', { class: 'muted pane-empty' }, progress.busy ? 'Loading workflows…' : sel.show === 'scheduled' ? ['Nothing is scheduled here yet. Click ', h('strong', {}, 'Schedule'), ' next to a workflow under ', h('a', { href: homeHref({ ...sel, show: '' }) }, 'All'), '.'] : 'No workflows here.'),
+        h('p', { class: 'muted pane-empty' }, needle() ? `No workflows match “${sel.q.trim()}”.` : progress.busy ? 'Loading workflows…' : sel.show === 'scheduled' ? ['Nothing is scheduled here yet. Click ', h('strong', {}, 'Schedule'), ' next to a workflow under ', h('a', { href: homeHref({ ...sel, show: '' }) }, 'All'), '.'] : 'No workflows here.'),
       );
     }
     if (!wfBody.contains(wfList)) {
@@ -748,6 +853,8 @@ async function renderHome(seq, sel, force = false) {
       animate = false;
     }
     syncRows(wfList, items, animate);
+    // After the items are in place: moving a node drops the ranges inside it.
+    markMatches(items, needle());
   };
   const pickWorkflow = (item) => {
     const id = Number(item.dataset.wf);
@@ -834,7 +941,7 @@ async function renderHome(seq, sel, force = false) {
     runTitle.replaceChildren(
       ...(wf
         ? [h('span', { class: 'ttl' }, wfName(wf) || 'Workflow'), h('button', { class: 'btn icon-btn clear', type: 'button', 'aria-label': 'Show every workflow’s runs', title: 'Show every workflow’s runs', onclick: () => go({ wf: null }) }, icon('close', 'glyph'))]
-        : [h('span', { class: 'ttl' }, 'Activity'), h('span', { class: 'muted scope' }, repo ? repo.full_name : acct ? acct.login : 'all repositories')]),
+        : [h('span', { class: 'ttl' }, 'Activity'), h('span', { class: 'muted scope' }, `${repo ? repo.full_name : acct ? acct.login : 'all repositories'}${needle() ? ` · “${sel.q.trim()}”` : ''}`)]),
     );
     const repos = shownRepos();
     const shownErrors = repos.filter((r) => errors.has(r.id) && !dataFor.has(r.id));
@@ -843,11 +950,13 @@ async function renderHome(seq, sel, force = false) {
       tbody.replaceChildren();
       return runBody.replaceChildren(h('p', { class: 'muted pane-empty' }, 'No repositories here.'));
     }
-    const all = repos.flatMap((r) => runsOf(r).filter((run) => !wf || run.workflow_id === wf).map((run) => ({ repo: r, run, ours: ourRun.get(run.id) })));
+    // Nothing picked, a search on: the runs of the workflows it leaves.
+    const wanted = (id) => (wf ? id === wf : !matchedWfs || matchedWfs.has(id));
+    const all = repos.flatMap((r) => runsOf(r).filter((run) => wanted(run.workflow_id)).map((run) => ({ repo: r, run, ours: ourRun.get(run.id) })));
     const byName = new Map(repos.map((r) => [r.full_name, r]));
     const failedDispatches = sel.status === 'all' || sel.status === 'failed'
       ? refused
-          .filter((r) => byName.has(`${r.owner}/${r.repo}`) && (!wf || scheduleById.get(r.schedule_id)?.workflow_id === wf))
+          .filter((r) => byName.has(`${r.owner}/${r.repo}`) && wanted(scheduleById.get(r.schedule_id)?.workflow_id))
           .map((r) => ({ repo: byName.get(`${r.owner}/${r.repo}`), refused: r, at: r.dispatched_at }))
       : [];
     // Running (and queued) runs first, then the newest.
@@ -895,7 +1004,7 @@ async function renderHome(seq, sel, force = false) {
 
   let drawQueued = false;
   const drawAll = (animate = false) => {
-    drawNav();
+    drawNav(animate);
     drawWorkflows(animate);
     drawRuns(animate);
   };
@@ -958,9 +1067,10 @@ async function renderHome(seq, sel, force = false) {
       pendingLevel = null;
       setLevel(lvl || (sel.wf ? 'runs' : sel.repo ? 'wfs' : 'nav'));
       const scope = prev.org !== sel.org || prev.repo !== sel.repo || prev.wf !== sel.wf;
-      drawNav();
-      drawWorkflows(scope || prev.show !== sel.show);
-      drawRuns(scope || prev.status !== sel.status);
+      const searched = prev.q !== sel.q;
+      drawNav(prev.org !== sel.org);
+      drawWorkflows(scope || searched || prev.show !== sel.show);
+      drawRuns(scope || searched || prev.status !== sel.status);
       if (scope) loadStats();
     },
     /** A schedule's modal opened: pick its workflow underneath, for when it closes. */
@@ -980,6 +1090,11 @@ async function renderHome(seq, sel, force = false) {
       drawAll();
     },
     workflowName: wfName,
+    /** "/" anywhere on the page. */
+    focusSearch() {
+      search.focus();
+      search.select();
+    },
   };
 
   drawToggles();
@@ -987,7 +1102,7 @@ async function renderHome(seq, sel, force = false) {
   setLevel(level);
   await loadStats();
   if (!alive()) return;
-  shell({ status }, root);
+  shell({ status, search: searchBox }, root);
   state.home = home;
   if (state.pendingReveal) {
     home.reveal(state.pendingReveal);
@@ -1834,7 +1949,7 @@ function applyRepoFilters(repos) {
   return { shown, hidden, on };
 }
 
-function repoFilterToggles({ hidden, on }, onChange = route) {
+function repoFilterToggles({ on }, onChange = route) {
   return REPO_FILTERS.map((f) =>
     h(
       'button',
@@ -1853,7 +1968,6 @@ function repoFilterToggles({ hidden, on }, onChange = route) {
         },
       },
       f.label,
-      !on[f.key] && hidden[f.key] ? h('span', { class: 'count' }, `${hidden[f.key]} hidden`) : null,
     ),
   );
 }
