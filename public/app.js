@@ -951,6 +951,8 @@ async function renderHome(seq, sel, force = false) {
       const w = data?.workflows.find((x) => x.id === Number(it.dataset.wf));
       const sc = scheduleFor.get(Number(it.dataset.wf));
       it.dataset.find = [w?.name || sc?.workflow_name, repo.full_name, (w?.path || sc?.workflow_path || '').replace('.github/workflows/', '')].join(' ').toLowerCase();
+      // When it last ran, for the order: GitHub's latest run, or before GitHub answers, Exectly's last dispatch.
+      it.dataset.last = String((w ? w.last_run?.created_at : sc?.last_run?.dispatched_at) || 0);
     }
     built.set(repo.id, { data, key, items });
     return items;
@@ -969,7 +971,11 @@ async function renderHome(seq, sel, force = false) {
       autoPick([]);
       return wfBody.replaceChildren(noReposCard(allInOrg()));
     }
-    const items = repos.flatMap(itemsOf).filter(itemMatches);
+    // The latest run first; workflows that never ran keep their order, at the end.
+    const items = repos
+      .flatMap(itemsOf)
+      .filter(itemMatches)
+      .sort((a, b) => Number(b.dataset.last) - Number(a.dataset.last));
     matchedWfs = needle() ? new Set(items.map((it) => Number(it.dataset.wf))) : null;
     for (const it of items) it.classList.toggle('on', Number(it.dataset.wf) === sel.wf);
     autoPick(items);
@@ -1120,13 +1126,17 @@ async function renderHome(seq, sel, force = false) {
   const tilesSlot = h('div', { class: 'tiles-slot' });
   const upNext = h('div', { class: 'tile up-next' });
   /** The next run due across every schedule, and how many runs are going right now. */
+  let refreshedFor = null; // the overdue time a fresh read of the schedules was asked for
   const drawUpNext = () => {
     const now = Date.now();
-    // A run that just came due is being dispatched; one long past is stale (its next time comes with the next read).
-    const due = schedules
-      .filter((x) => x.enabled && x.next_run_at && x.next_run_at > now - 60_000)
-      .sort((a, b) => a.next_run_at - b.next_run_at);
+    const due = schedules.filter((x) => x.enabled && x.next_run_at).sort((a, b) => a.next_run_at - b.next_run_at);
     const first = due[0];
+    // The schedules were read when the page loaded. Once the first one's time has passed, the
+    // server has moved it on: read them again, once per overdue time, and show "now" meanwhile.
+    if (first && first.next_run_at < now - 30_000 && refreshedFor !== first.next_run_at) {
+      refreshedFor = first.next_run_at;
+      home.reloadSchedules().catch(() => {});
+    }
     let running = 0;
     for (const repo of filters.shown) running += (dataFor.get(repo.id)?.runs || []).filter((r) => r.status !== 'completed').length;
     const badge =
