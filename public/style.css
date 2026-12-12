@@ -10,6 +10,7 @@
   --accent-text: #ffffff;
   --accent-soft: #fde5e9;
   --good: #15803d;
+  --cursor: #059669; /* the keyboard's cursor bar */
   --good-soft: #dcfce7;
   --bad: #b42318;
   --bad-soft: #fee4e2;
@@ -38,6 +39,7 @@
     --accent-text: #ffffff;
     --accent-soft: #3a1219;
     --good: #4ade80;
+    --cursor: #34d399;
     --good-soft: #10331d;
     --bad: #f97066;
     --bad-soft: #3d1714;
@@ -107,7 +109,9 @@ input[type='text'], input[type='number'], input[type='search'], input:not([type]
   width: 100%; font: inherit; color: var(--text); background: var(--surface);
   border: 1px solid var(--border); border-radius: 8px; padding: 0.5rem 0.65rem;
 }
-input:focus, select:focus, .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* No focus rings anywhere, modals included; a field being typed in darkens its border. */
+:focus, :focus-visible { outline: none; }
+input:focus, select:focus, textarea:focus { border-color: color-mix(in srgb, var(--text) 40%, var(--border)); }
 input.mono { font-family: var(--mono); }
 label.field { display: block; margin-bottom: 1rem; }
 label.field > span, .label { display: block; font-weight: 600; font-size: 0.9rem; margin-bottom: 0.3rem; }
@@ -125,8 +129,6 @@ input[type='checkbox']::before {
 input[type='checkbox']:checked { background: var(--good); }
 input[type='checkbox']:checked::before { transform: translateX(16px); }
 input[type='checkbox']:disabled { opacity: 0.5; cursor: default; }
-input[type='checkbox']:focus { outline: none; }
-input[type='checkbox']:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .row { display: grid; grid-template-columns: 1fr 1fr; gap: 0 1rem; }
 @media (max-width: 640px) { .row { grid-template-columns: 1fr; } }
 
@@ -405,7 +407,7 @@ td a.name + .pill { margin-left: 0.4rem; vertical-align: 0.1em; }
   background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 0.5rem 0.65rem; cursor: pointer;
 }
 .dd-btn:hover:not(:disabled) { border-color: color-mix(in srgb, var(--text) 25%, var(--border)); }
-.dd-btn:focus-visible, .dd-btn[aria-expanded='true'] { outline: 2px solid var(--accent); outline-offset: 1px; }
+.dd-btn[aria-expanded='true'] { outline: 2px solid var(--accent); outline-offset: 1px; }
 .dd-btn:disabled { opacity: 0.55; cursor: default; }
 .dd-btn.placeholder .dd-text { color: var(--muted); }
 .dd-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -461,9 +463,10 @@ main:has(> .home) { padding: 1rem 1.25rem 1.25rem; }
 .home .tiles { margin-bottom: 0.85rem; }
 .panes { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(340px, 390px) minmax(0, 1fr) minmax(0, 1.3fr); gap: 0.75rem; }
 .pane { background: var(--glass); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); display: flex; flex-direction: column; min-height: 0; min-width: 0; overflow: hidden; }
-.pane-head { display: flex; align-items: center; gap: 0.6rem; padding: 0.6rem 0.85rem; border-bottom: 1px solid var(--border); min-height: 3.1rem; }
+.pane-head { display: flex; align-items: center; gap: 0.6rem; padding: 0.6rem 0.85rem; border-bottom: 1px solid var(--border); min-height: 3.1rem; flex: none; }
 .pane-head .chips.filters { margin: 0; flex-wrap: nowrap; }
-.pane-head .progress { margin-left: auto; }
+.pane-title .progress { font-weight: 450; margin-left: 0.2rem; }
+.pane-head .chips.filters { margin-left: auto; }
 .pane-scroll { flex: 1; min-height: 0; overflow: auto; }
 .pane-empty { margin: 1rem 0.9rem; }
 .pane .banner { margin: 0.75rem; }
@@ -475,20 +478,24 @@ main:has(> .home) { padding: 1rem 1.25rem 1.25rem; }
 
 /* Left: organizations, then their repositories. */
 .nav-pane { flex-direction: row; }
-.col { display: flex; flex-direction: column; gap: 2px; padding: 0.75rem 0.5rem; overflow-y: auto; min-width: 0; }
-.col.orgs { width: 166px; flex: none; border-right: 1px solid var(--border); }
+.col { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.col.orgs { width: 166px; flex: none; }
+/* The line between the columns starts under the header, so the header reads as one. */
+.col.orgs > .nav-list, .col.orgs > .nav-item.add { border-right: 1px solid var(--border); }
 .col.repos { flex: 1; }
-.col-title { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); font-weight: 650; padding: 0 0.5rem 0.45rem; height: 1.6rem; flex: none; }
+/* The same as every pane's head: its height, border and title font. */
+.col-title { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; font-weight: 650; color: var(--text); white-space: nowrap; padding: 0 0.85rem; height: 3.1rem; flex: none; border-bottom: 1px solid var(--border); }
 .col-title .chip { text-transform: none; letter-spacing: 0; font-weight: 500; font-size: 0.75rem; white-space: nowrap; flex: none; }
-.nav-list { display: flex; flex-direction: column; gap: 2px; }
-.nav-item { display: flex; align-items: center; gap: 0.55rem; padding: 0.42rem 0.55rem; border-radius: 9px; color: var(--muted); font-weight: 550; font-size: 0.9rem; min-width: 0; }
-.nav-item .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nav-list { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow-y: auto; padding: 0.35rem 0; }
+/* Rows like the workflows: the one picked gets the same background. */
+.nav-item { display: flex; align-items: center; gap: 0.55rem; padding: 0.5rem 0.85rem; color: var(--muted); font-weight: 550; font-size: 0.9rem; min-width: 0; }
+.nav-item .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin: 0; } /* not the form label's gap */
 .nav-item img { width: 22px; height: 22px; border-radius: 50%; flex: none; }
 .nav-item:hover { background: color-mix(in srgb, var(--surface-2) 70%, transparent); color: var(--text); text-decoration: none; }
-.nav-item.on { background: var(--surface-2); color: var(--text); box-shadow: inset 0 0 0 1px var(--border); }
+.nav-item.on { background: var(--surface-2); color: var(--text); }
 .nav-item.on .nav-icon { color: var(--brand); }
 .nav-item .owner { color: var(--muted); font-weight: 450; }
-.nav-item.add { margin-top: auto; padding-top: 0.75rem; font-weight: 500; white-space: nowrap; }
+.nav-item.add { flex: none; padding: 0.75rem 0.85rem; font-weight: 500; white-space: nowrap; border-top: 1px solid var(--border); }
 ::highlight(search) { background-color: color-mix(in srgb, #facc15 45%, transparent); color: var(--text); }
 /* The workflows search, in the top bar. */
 .search-box { position: relative; display: block; }
@@ -504,8 +511,15 @@ main:has(> .home) { padding: 1rem 1.25rem 1.25rem; }
 /* Middle: workflows. */
 .wf-item { display: flex; flex-direction: column; gap: 0.2rem; padding: 0.65rem 0.85rem; border-bottom: 1px solid var(--border); cursor: pointer; outline: none; }
 .wf-item:hover { background: color-mix(in srgb, var(--surface-2) 55%, transparent); }
-.wf-item:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); }
-.wf-item.on { background: var(--surface-2); box-shadow: inset 3px 0 0 var(--info); }
+/* The keyboard. A background marks what's selected; the blue bar on the left is
+   where the arrows are (green), and the head of the pane they're in is tinted. */
+.home.kbd .wfs-pane.kbd-active > .pane-head,
+.home.kbd .runs-pane.kbd-active > .pane-head,
+.home.kbd .nav-pane.kbd-active .col-title { background: linear-gradient(to bottom, color-mix(in srgb, var(--info) 18%, transparent), transparent); }
+.home.kbd .wfs-pane.kbd-active .wf-item.on,
+.home.kbd .nav-pane.kbd-active .col.kbd-col .nav-item.on { box-shadow: inset 3px 0 0 var(--cursor); }
+.home.kbd .runs-pane.kbd-active tr.kbd-cursor td:first-child { box-shadow: inset 3px 0 0 var(--cursor); }
+.wf-item.on { background: var(--surface-2); }
 .wf-top, .wf-bot { display: flex; justify-content: space-between; gap: 0.75rem; min-width: 0; }
 .wf-top { align-items: center; }
 .wf-bot { align-items: flex-start; }

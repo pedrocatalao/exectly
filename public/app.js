@@ -567,13 +567,11 @@ function markMatches(items, needle) {
   CSS.highlights.set('search', new Highlight(...ranges));
 }
 
-// "/" jumps to the workflows search, unless you're typing somewhere or a modal is open.
+// The page's keyboard: Tab between panes, arrows within them, typing goes to the search.
+// A modal keeps the browser's own keys (Tab through its fields, Esc closes it).
 document.addEventListener('keydown', (ev) => {
-  if (ev.key !== '/' || ev.metaKey || ev.ctrlKey || ev.altKey) return;
-  if (ev.target.closest?.('input, textarea, select, [contenteditable]') || document.querySelector('dialog[open]')) return;
-  if (!state.home?.root.isConnected) return;
-  ev.preventDefault();
-  state.home.focusSearch();
+  if (!state.home?.root.isConnected || document.querySelector('dialog[open]')) return;
+  state.home.onKey(ev);
 });
 
 async function renderHome(seq, sel, force = false) {
@@ -696,6 +694,122 @@ async function renderHome(seq, sel, force = false) {
     pendingLevel = level; // a narrow screen keeps the pane it shows
     home.select(next);
   };
+  // --- the keyboard ---
+  let activePane = null; // 'nav' | 'wfs' | 'runs', once a key picks one
+  let navCol = 'orgs'; // the left pane's column the arrows move in
+  let runKey = null; // the run the arrows are on (runs aren't selected, just highlighted)
+  let keyMoved = false;
+  /** Select from a key: no history entry, and the figures wait until the keys stop. */
+  const kbSelect = (next) => {
+    armed = false;
+    if ('wf' in next) autoWf = null;
+    keyMoved = true;
+    quietSelect({ ...sel, ...next });
+    keyMoved = false;
+    requestAnimationFrame(showCursor);
+  };
+  const paneEls = () => ({ nav: navPane, wfs: wfPane, runs: runPane });
+  const showCursor = () => {
+    for (const [name, el] of Object.entries(paneEls())) el.classList.toggle('kbd-active', name === activePane);
+    for (const col of navPane.querySelectorAll('.col')) col.classList.toggle('kbd-col', col.classList.contains(navCol));
+    for (const tr of tbody.children) tr.classList.toggle('kbd-cursor', tr.dataset.key === runKey);
+    const el =
+      activePane === 'nav' ? navPane.querySelector(`.col.${navCol} .nav-item.on`) : activePane === 'wfs' ? wfList.querySelector('.wf-item.on') : activePane === 'runs' ? tbody.querySelector('tr.kbd-cursor') : null;
+    el?.scrollIntoView({ block: 'nearest' });
+  };
+  const activate = (pane) => {
+    root.classList.add('kbd');
+    if (pane === 'nav' && activePane !== 'nav') navCol = sel.repo ? 'repos' : 'orgs';
+    activePane = pane;
+    if (narrowScreen.matches) setLevel(pane);
+    showCursor();
+  };
+  const step = (list, current, d) => {
+    const i = list.indexOf(current);
+    return list[i < 0 ? (d > 0 ? 0 : list.length - 1) : Math.min(list.length - 1, Math.max(0, i + d))];
+  };
+  const arrow = (key) => {
+    const d = key === 'ArrowDown' || key === 'ArrowRight' ? 1 : -1;
+    const across = key === 'ArrowLeft' || key === 'ArrowRight';
+    if (activePane === 'nav') {
+      if (across) return ((navCol = d > 0 ? 'repos' : 'orgs'), showCursor());
+      if (navCol === 'orgs') {
+        const org = step([null, ...state.me.accounts.map((a) => a.login)], sel.org, d);
+        if (org !== sel.org) kbSelect({ org, repo: null, wf: null });
+      } else {
+        const repo = step([null, ...inOrg().filter(hasWorkflows).map((r) => r.id)], sel.repo, d);
+        if (repo !== sel.repo) kbSelect({ repo, wf: null });
+      }
+    } else if (activePane === 'wfs') {
+      if (across) return setShow(step(['', 'scheduled'], sel.show, d));
+      const wf = step([...wfList.children].map((it) => Number(it.dataset.wf)), sel.wf, d);
+      if (wf && wf !== sel.wf) kbSelect({ wf });
+    } else if (activePane === 'runs') {
+      if (across) return setStatus(step(RUN_FILTERS.map(([k]) => k), sel.status, d));
+      const key = step([...tbody.children].map((tr) => tr.dataset.key), runKey, d);
+      if (key) ((runKey = key), showCursor());
+    }
+  };
+  const enter = () => {
+    if (activePane === 'wfs') {
+      // Its schedule, or a new one (as its Schedule button would).
+      const item = wfList.querySelector('.wf-item.on');
+      const a = item?.querySelector('a[href^="#/s/"]') || item?.querySelector('a[href^="#/new"]');
+      if (a) location.hash = a.getAttribute('href');
+    } else if (activePane === 'runs') {
+      const tr = tbody.querySelector('tr.kbd-cursor');
+      const gh = tr?.querySelector('a[target="_blank"]');
+      const ours = tr?.querySelector('a[href^="#/s/"]');
+      if (gh) window.open(gh.href, '_blank', 'noopener');
+      else if (ours) location.hash = ours.getAttribute('href');
+    }
+  };
+  /** Esc: the search, then the workflow, then the repo. */
+  const back = () => {
+    if (search.value) {
+      search.value = '';
+      search.dispatchEvent(new Event('input'));
+    } else if (sel.wf) kbSelect({ wf: null });
+    else if (sel.repo) kbSelect({ repo: null });
+  };
+  const onKey = (ev) => {
+    if (ev.defaultPrevented || ev.target === search || ev.metaKey || ev.ctrlKey || ev.altKey) return;
+    if (ev.target.closest?.('input, textarea, select, [contenteditable]')) return;
+    const k = ev.key;
+    if (k === 'Tab') {
+      ev.preventDefault();
+      const order = ['nav', 'wfs', 'runs'];
+      return activate(activePane ? order[(order.indexOf(activePane) + (ev.shiftKey ? 2 : 1)) % 3] : 'wfs');
+    }
+    if (k.startsWith('Arrow')) {
+      ev.preventDefault();
+      if (!activePane) return activate('wfs');
+      root.classList.add('kbd');
+      return arrow(k);
+    }
+    if (k === 'Escape') return void (ev.preventDefault(), back());
+    if (k === 'Enter') {
+      if (!activePane || ev.target.closest('a, button')) return;
+      return void (ev.preventDefault(), enter());
+    }
+    if (k === '/') return void (ev.preventDefault(), search.focus());
+    // Typing anywhere goes to the search, the first letter included.
+    if (k.length === 1 && k !== ' ') {
+      ev.preventDefault();
+      search.focus();
+      search.value += k;
+      search.dispatchEvent(new Event('input'));
+    }
+  };
+  // A click makes its pane the active one, and hides the keyboard's outline.
+  const onPointer = (ev) => {
+    const pane = ev.target.closest?.('.pane');
+    if (!pane) return;
+    root.classList.remove('kbd');
+    activePane = pane === navPane ? 'nav' : pane === wfPane ? 'wfs' : 'runs';
+    if (activePane === 'nav') navCol = ev.target.closest('.col.repos') ? 'repos' : 'orgs';
+    showCursor();
+  };
   const autoPick = (items) => {
     if (!armed || !needle()) return;
     const only = items.length === 1 ? Number(items[0].dataset.wf) || null : null;
@@ -717,6 +831,11 @@ async function renderHome(seq, sel, force = false) {
     if (narrowScreen.matches && level === 'nav') setLevel('wfs');
   });
   search.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Tab') {
+      ev.preventDefault();
+      search.blur();
+      return activate(activePane || 'wfs');
+    }
     if (ev.key !== 'Escape') return;
     ev.preventDefault();
     if (!search.value) return search.blur();
@@ -778,21 +897,24 @@ async function renderHome(seq, sel, force = false) {
     h('a', { class: 'chip', href: '#/', 'data-show': k, onclick: (ev) => {
       if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.button) return;
       ev.preventDefault();
-      if (sel.show === k) return;
-      sel = { ...sel, show: k };
-      home.sel = sel;
-      history.replaceState(null, '', homeHref(sel));
-      state.homeHref = homeHref(sel);
-      drawWorkflows(true);
+      setShow(k);
     } }, label, extra),
   );
+  const setShow = (k) => {
+    if (sel.show === k) return;
+    sel = { ...sel, show: k };
+    home.sel = sel;
+    history.replaceState(null, '', homeHref(sel));
+    state.homeHref = homeHref(sel);
+    drawWorkflows(true);
+  };
   const wfList = h('div', { class: 'wf-list' });
   const wfBody = h('div', {}, wfList);
   const wfProblems = h('div', {});
   const wfPane = h(
     'section',
     { class: 'pane wfs-pane', 'aria-label': 'Workflows' },
-    h('div', { class: 'pane-head' }, backTo('nav', 'Back to repositories'), h('div', { class: 'chips filters' }, showChips), progress),
+    h('div', { class: 'pane-head' }, backTo('nav', 'Back to repositories'), h('div', { class: 'pane-title' }, h('span', { class: 'ttl' }, 'Workflows'), progress), h('div', { class: 'chips filters' }, showChips)),
     h('div', { class: 'pane-scroll' }, wfProblems, wfBody),
   );
   // Built items per repo, kept until its data, the schedules or the filter change,
@@ -852,9 +974,12 @@ async function renderHome(seq, sel, force = false) {
       wfBody.replaceChildren(wfList);
       animate = false;
     }
-    syncRows(wfList, items, animate);
+    const placed = syncRows(wfList, items, animate);
     // After the items are in place: moving a node drops the ranges inside it.
+    // An animated update places them only after the fade-out, so mark again then.
+    const gen = wfList._gen;
     markMatches(items, needle());
+    placed.then(() => alive() && gen === wfList._gen && markMatches(items, needle()));
   };
   const pickWorkflow = (item) => {
     const id = Number(item.dataset.wf);
@@ -867,7 +992,7 @@ async function renderHome(seq, sel, force = false) {
     if (item) pickWorkflow(item);
   });
   wfList.addEventListener('keydown', (ev) => {
-    if ((ev.key === 'Enter' || ev.key === ' ') && ev.target.classList.contains('wf-item')) {
+    if (ev.key === ' ' && ev.target.classList.contains('wf-item')) {
       ev.preventDefault();
       pickWorkflow(ev.target);
     }
@@ -879,14 +1004,17 @@ async function renderHome(seq, sel, force = false) {
     h('a', { class: 'chip', href: '#/', 'data-status': k, onclick: (ev) => {
       if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.button) return;
       ev.preventDefault();
-      if (sel.status === k) return;
-      sel = { ...sel, status: k };
-      home.sel = sel;
-      history.replaceState(null, '', homeHref(sel));
-      state.homeHref = homeHref(sel);
-      drawRuns(true);
+      setStatus(k);
     } }, label),
   );
+  const setStatus = (k) => {
+    if (sel.status === k) return;
+    sel = { ...sel, status: k };
+    home.sel = sel;
+    history.replaceState(null, '', homeHref(sel));
+    state.homeHref = homeHref(sel);
+    drawRuns(true);
+  };
   const tbody = h('tbody', {});
   const table = activityTable(tbody);
   const runBanner = h('div', {});
@@ -974,13 +1102,16 @@ async function renderHome(seq, sel, force = false) {
       runBody.replaceChildren(table, moreRow);
       animate = false;
     }
-    syncRows(tbody, rows.map(activityRow), animate);
+    const trs = rows.map(activityRow);
+    for (const tr of trs) tr.classList.toggle('kbd-cursor', tr.dataset.key === runKey);
+    syncRows(tbody, trs, animate);
   };
 
   // --- figures, for what's picked ---
   const tilesSlot = h('div', { class: 'tiles-slot' });
   let statsKey = null;
   let statsSeq = 0;
+  let statsTimer = 0;
   const loadStats = async () => {
     const a = acctOf();
     const q = sel.wf ? `workflow_id=${sel.wf}` : sel.repo ? `repo_id=${sel.repo}` : a ? `account_id=${a.id}` : '';
@@ -1071,7 +1202,11 @@ async function renderHome(seq, sel, force = false) {
       drawNav(prev.org !== sel.org);
       drawWorkflows(scope || searched || prev.show !== sel.show);
       drawRuns(scope || searched || prev.status !== sel.status);
-      if (scope) loadStats();
+      if (scope) {
+        clearTimeout(statsTimer);
+        if (keyMoved) statsTimer = setTimeout(loadStats, 300);
+        else loadStats();
+      }
     },
     /** A schedule's modal opened: pick its workflow underneath, for when it closes. */
     reveal(s) {
@@ -1090,12 +1225,9 @@ async function renderHome(seq, sel, force = false) {
       drawAll();
     },
     workflowName: wfName,
-    /** "/" anywhere on the page. */
-    focusSearch() {
-      search.focus();
-      search.select();
-    },
+    onKey,
   };
+  root.addEventListener('pointerdown', onPointer);
 
   drawToggles();
   drawAll();
@@ -1122,7 +1254,8 @@ function wfItem({ key, wf }, title, buttons, info, last) {
   );
 }
 
-/** A workflow's buttons in three fixed places, so each kind lines up down the list. */
+/** A workflow's buttons in three fixed places, so each kind lines up down the list:
+ * the schedule's settings, then schedule (or pause/resume), then run, against the right edge. */
 function itemButtons(...slots) {
   if (!slots.some(Boolean)) return null;
   return h('div', { class: 'slots' }, slots.map((b) => b || h('span')));
@@ -1157,7 +1290,7 @@ function workflowItem(repo, w, sched, showRepo) {
   return wfItem(
     { key: `w-${w.id}`, wf: w.id },
     [h('span', { class: 'name', title: w.name }, w.name), w.state !== 'active' && pill('muted', w.state.replace(/_/g, ' '))],
-    itemButtons(first, run, sched && gearLink(sched)),
+    itemButtons(sched && gearLink(sched), first, run),
     [
       h(
         'span',
@@ -1176,7 +1309,7 @@ function scheduledItem(repo, s, why, showRepo) {
   return wfItem(
     { key: `s-${s.id}`, wf: s.workflow_id },
     h('span', { class: 'name', title: s.workflow_name }, s.workflow_name),
-    itemButtons(enabledButton(s), null, gearLink(s)),
+    itemButtons(gearLink(s), enabledButton(s), null),
     [h('span', { class: 'sub' }, showRepo ? `${repo.full_name} · ${why}` : why), scheduleCell(null, s, false)],
     runPill(s.last_run),
   );
