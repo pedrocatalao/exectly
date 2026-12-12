@@ -439,6 +439,13 @@ td a.name + .pill { margin-left: 0.4rem; vertical-align: 0.1em; }
 .tile .k .win:not(.fits) { mask-image: linear-gradient(90deg, #000 85%, transparent); -webkit-mask-image: linear-gradient(90deg, #000 85%, transparent); }
 .tile .k .ttl { display: inline-block; transition: transform 1.6s ease-in-out; }
 .tile .k .tag { flex: none; font-weight: 400; font-size: 0.68rem; padding: 0 0.35rem; }
+/* Up next: the next run due anywhere, and a badge while runs are going (it opens them in Activity). */
+.tile.up-next .s { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.running-badge { flex: none; display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.05rem 0.5rem; border: 0; border-radius: 999px; background: var(--warn-soft); color: var(--warn); font-family: inherit; font-size: 0.72rem; font-weight: 650; line-height: 1.5; cursor: pointer; }
+.running-badge:hover { background: color-mix(in srgb, var(--warn) 22%, transparent); }
+.running-badge i { width: 0.45rem; height: 0.45rem; border-radius: 50%; background: currentColor; animation: running-pulse 1.6s ease-in-out infinite; }
+@keyframes running-pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.35; transform: scale(0.75); } }
+@media (prefers-reduced-motion: reduce) { .running-badge i { animation: none; } }
 /* A card that takes turns keeps every line one line high, so the row never changes size. */
 .tile.turns .v, .tile.turns .s { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tile.turns .s { display: flex; align-items: center; gap: 0.4rem; }

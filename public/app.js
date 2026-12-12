@@ -708,14 +708,11 @@ async function renderHome(seq, sel, force = false) {
   let activePane = null; // 'nav' | 'wfs' | 'runs', once a key picks one
   let navCol = 'orgs'; // the left pane's column the arrows move in
   let runKey = null; // the run picked in the activity table, by the arrows or a click (it waves like a selection)
-  let keyMoved = false;
-  /** Select from a key: no history entry, and the figures wait until the keys stop. */
+  /** Select from a key: no history entry. */
   const kbSelect = (next) => {
     armed = false;
     if ('wf' in next) autoWf = null;
-    keyMoved = true;
     quietSelect({ ...sel, ...next });
-    keyMoved = false;
     requestAnimationFrame(showCursor);
   };
   const paneEls = () => ({ nav: navPane, wfs: wfPane, runs: runPane });
@@ -1119,25 +1116,56 @@ async function renderHome(seq, sel, force = false) {
     syncRows(tbody, trs, animate);
   };
 
-  // --- figures, for what's picked ---
+  // --- figures, for everything (they don't follow the selection) ---
   const tilesSlot = h('div', { class: 'tiles-slot' });
-  let statsKey = null;
+  const upNext = h('div', { class: 'tile up-next' });
+  /** The next run due across every schedule, and how many runs are going right now. */
+  const drawUpNext = () => {
+    const now = Date.now();
+    // A run that just came due is being dispatched; one long past is stale (its next time comes with the next read).
+    const due = schedules
+      .filter((x) => x.enabled && x.next_run_at && x.next_run_at > now - 60_000)
+      .sort((a, b) => a.next_run_at - b.next_run_at);
+    const first = due[0];
+    let running = 0;
+    for (const repo of filters.shown) running += (dataFor.get(repo.id)?.runs || []).filter((r) => r.status !== 'completed').length;
+    const badge =
+      running > 0 &&
+      h(
+        'button',
+        {
+          class: 'running-badge',
+          type: 'button',
+          title: 'Show what’s running, in every repo',
+          onclick: () => {
+            location.hash = homeHref(norm({ ...sel, org: null, repo: null, wf: null, status: 'running' }));
+          },
+        },
+        h('i', { 'aria-hidden': 'true' }),
+        `${running} running`,
+      );
+    const repoName = first && state.repos.find((r) => r.id === first.repo_id)?.full_name;
+    upNext.replaceChildren(
+      h('div', { class: 'k tagged' }, h('span', { class: 'win fits' }, h('span', { class: 'ttl' }, 'Up next')), badge),
+      h('div', { class: 'v' }, first ? (first.next_run_at <= now ? 'now' : when(first.next_run_at, first.timezone)) : '—'),
+      h(
+        'div',
+        { class: 's', title: first ? `${wfName(first.workflow_id) || first.description} · ${repoName || ''} · ${absTime(first.next_run_at, first.timezone)}` : '' },
+        first ? [wfName(first.workflow_id) || first.description, repoName && ` · ${repoName}`] : 'nothing scheduled',
+      ),
+    );
+  };
   let statsSeq = 0;
-  let statsTimer = 0;
   const loadStats = async () => {
-    const a = acctOf();
-    const q = sel.wf ? `workflow_id=${sel.wf}` : sel.repo ? `repo_id=${sel.repo}` : a ? `account_id=${a.id}` : '';
-    if (q === statsKey) return;
-    statsKey = q;
     const mine = ++statsSeq;
     const current = () => mine === statsSeq && alive();
     try {
-      const stats = await api('/stats' + (q ? '?' + q : ''));
+      const stats = await api('/stats');
       if (!current()) return;
-      const tiles = statTiles(stats);
+      const tiles = statTiles(stats, upNext);
       tilesSlot.replaceChildren(tiles);
       // GitHub's own cron figures need GitHub, so they come after.
-      api('/stats/github' + (q ? '?' + q : '')).then(({ github }) => current() && githubTurns(tiles, github), () => {});
+      api('/stats/github').then(({ github }) => current() && githubTurns(tiles, github), () => {});
     } catch (e) {
       if (current() && e.message !== 'Signed out') toast(e.message, 'bad');
     }
@@ -1150,6 +1178,7 @@ async function renderHome(seq, sel, force = false) {
     drawNav(animate);
     drawWorkflows(animate);
     drawRuns(animate);
+    drawUpNext();
   };
   const drawSoon = () => {
     if (drawQueued) return;
@@ -1166,7 +1195,7 @@ async function renderHome(seq, sel, force = false) {
     updated.textContent = progress.busy || !updatedAt ? 'updating…' : Date.now() - updatedAt < 45_000 ? 'updated just now' : `updated ${rel(updatedAt)}`;
     updated.title = updatedAt ? absTime(updatedAt) : '';
   };
-  const ticker = setInterval(() => (alive() && root.isConnected ? showUpdated() : clearInterval(ticker)), 15_000);
+  const ticker = setInterval(() => (alive() && root.isConnected ? (showUpdated(), drawUpNext()) : clearInterval(ticker)), 15_000);
 
   const onData = (repo, data, err) => {
     if (!alive()) return;
@@ -1214,11 +1243,6 @@ async function renderHome(seq, sel, force = false) {
       drawNav(prev.org !== sel.org);
       drawWorkflows(scope || searched || prev.show !== sel.show);
       drawRuns(scope || searched || prev.status !== sel.status);
-      if (scope) {
-        clearTimeout(statsTimer);
-        if (keyMoved) statsTimer = setTimeout(loadStats, 300);
-        else loadStats();
-      }
     },
     /** A schedule's modal opened: pick its workflow underneath, for when it closes. */
     reveal(s) {
@@ -1232,7 +1256,6 @@ async function renderHome(seq, sel, force = false) {
       const [{ schedules: list }, { runs }] = await Promise.all([api('/schedules'), api('/runs?limit=100')]);
       if (!alive()) return;
       takeSchedules(list, runs);
-      statsKey = null;
       loadStats();
       drawAll();
     },
@@ -1538,13 +1561,14 @@ function tile(k, v, s, tagEl) {
   return h('div', { class: 'tile' }, title, h('div', { class: 'v' }, v), h('div', { class: 's' }, s));
 }
 
-function statTiles(s) {
+/** The figures for everything: runs and how many succeeded, what's up next (the home's own card), and the delays. */
+function statTiles(s, upNext) {
   const finished = (s.succeeded || 0) + (s.failed || 0);
   const tiles = h(
     'div',
     { class: 'tiles' },
-    tile('Runs', s.runs || 0, `last ${s.days} days`),
-    tile('Success rate', finished ? `${Math.round((100 * s.succeeded) / finished)}%` : '—', finished ? `${s.succeeded} of ${finished} finished` : 'no finished runs yet'),
+    tile('Runs', s.runs || 0, finished ? `${Math.round((100 * s.succeeded) / finished)}% succeeded · last ${s.days} days` : `last ${s.days} days`),
+    upNext,
     tile('Avg. delay', delay(s.avg_delay_ms), s.max_delay_ms == null ? 'due → dispatched' : `worst ${delay(s.max_delay_ms)}`, tag('Exectly.at', 'exectly')),
     tile('Dispatch failures', s.dispatch_failed || 0, 'refused by GitHub', tag('Exectly.at', 'exectly')),
   );
