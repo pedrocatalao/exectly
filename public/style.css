@@ -483,12 +483,10 @@ main:has(> .home) { padding: 1rem 1.25rem 1.25rem; }
 .pane-title .btn.icon-btn { width: 1.75rem; height: 1.75rem; }
 .btn.icon-btn.back { display: none; }
 
-/* Left: organizations, then their repositories. */
-.nav-pane { flex-direction: row; }
+/* Left: organizations, then their repositories, side by side with no line between; adding an organization spans both. */
+.nav-cols { flex: 1; display: flex; min-height: 0; }
 .col { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .col.orgs { width: 166px; flex: none; }
-/* The line between the columns starts under the header, so the header reads as one. */
-.col.orgs > .nav-list, .col.orgs > .nav-item.add { border-right: 1px solid var(--border); }
 .col.repos { flex: 1; }
 /* The same as every pane's head: its height, border and title font. */
 .col-title { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; font-weight: 650; color: var(--text); white-space: nowrap; padding: 0 0.85rem; height: 3.1rem; flex: none; border-bottom: 1px solid var(--border); }

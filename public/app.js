@@ -871,12 +871,12 @@ async function renderHome(seq, sel, force = false) {
     { class: 'pane nav-pane', 'aria-label': 'Organizations and repositories' },
     h(
       'div',
-      { class: 'col orgs' },
-      h('div', { class: 'col-title' }, 'Organizations'),
-      orgList,
-      h('a', { class: 'nav-item add', href: state.me.install_url, target: '_blank', rel: 'noopener' }, '+ Add organization'),
+      { class: 'nav-cols' },
+      h('div', { class: 'col orgs' }, h('div', { class: 'col-title' }, 'Organizations'), orgList),
+      h('div', { class: 'col repos' }, h('div', { class: 'col-title' }, h('span', {}, 'Repositories'), toggles), repoList),
     ),
-    h('div', { class: 'col repos' }, h('div', { class: 'col-title' }, h('span', {}, 'Repositories'), toggles), repoList),
+    // Across both columns, at the bottom.
+    h('a', { class: 'nav-item add', href: state.me.install_url, target: '_blank', rel: 'noopener' }, '+ Add organization'),
   );
   const searchBox = h('label', { class: 'search-box top-search' }, icon('search', 'glyph'), search, h('kbd', { title: 'Press / to search' }, '/'));
   const drawNav = (animate = false) => {
@@ -1273,7 +1273,6 @@ async function renderHome(seq, sel, force = false) {
         h('button', { class: 'btn ghost small', type: 'button', onclick: closeSteps }, '← All jobs'),
         h('span', { class: 'name' }, n.label),
         h('span', { class: 'sub' }, n.rj ? spanOf(n.rj.started_at, n.rj.completed_at, n.rj.status) : ''),
-        n.rj && h('a', { class: 'flow-gh', href: n.rj.html_url, target: '_blank', rel: 'noopener' }, 'Log on GitHub ↗'),
       ),
       steps.length ? h('ol', { class: 'flow-step-list' }, steps) : note,
     );
