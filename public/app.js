@@ -1682,7 +1682,7 @@ function activityTable(tbody) {
   return h(
     'div',
     { class: 'table-wrap' },
-    h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Result'), h('th', { class: 'wf-col' }, 'Workflow'), h('th', {}, 'Trigger'), h('th', {}, 'Started'))), tbody),
+    h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Run'), h('th', {}, 'Trigger'), h('th', {}, 'Started'))), tbody),
   );
 }
 
@@ -1830,16 +1830,15 @@ function activityRow({ repo, run: r, ours, refused }) {
     ? h(
         'tr',
         { 'data-key': `refused-${refused.id}` },
-        h('td', {}, pill('bad', 'dispatch failed', refused.error)),
-        h('td', { class: 'wf-col' }, h('a', { class: 'name', href: `#/s/${refused.schedule_id}` }, refused.workflow_name), h('span', { class: 'sub' }, `${repo.full_name} · ${refused.error}`)),
+        h('td', {}, h('div', { class: 'name-line' }, h('a', { class: 'name', href: `#/s/${refused.schedule_id}` }, refused.workflow_name), pill('bad', 'dispatch failed', refused.error)), h('span', { class: 'sub' }, `${repo.full_name} · ${refused.error}`)),
         h('td', {}, trigger(refused.kind === 'manual' ? tag('Run now') : tag('Exectly.at', 'exectly'), h('span', { class: 'bad-text' }, 'not started'))),
         h('td', { class: 'num' }, when(refused.dispatched_at)),
       )
     : h(
         'tr',
         { 'data-key': `run-${r.id}` },
-        h('td', {}, ghRunPill(r)),
-        h('td', { class: 'wf-col' }, h('a', { class: 'name', href: r.html_url, target: '_blank', rel: 'noopener' }, r.name || r.title), h('span', { class: 'sub' }, `${repo.full_name} · #${r.number}` + (r.branch ? ` · ${r.branch}` : ''))),
+        // The workflow's name with the result on its right.
+        h('td', {}, h('div', { class: 'name-line' }, h('a', { class: 'name', href: r.html_url, target: '_blank', rel: 'noopener' }, r.name || r.title), ghRunPill(r)), h('span', { class: 'sub' }, `${repo.full_name} · #${r.number}` + (r.branch ? ` · ${r.branch}` : ''))),
         h('td', {}, triggerCell(r, ours)),
         // When it started, and how long it took once it's done.
         h('td', { class: 'num' }, when(r.started_at || r.created_at), r.status === 'completed' && r.started_at ? h('span', { class: 'sub' }, duration(r)) : null),

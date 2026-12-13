@@ -471,7 +471,11 @@ main:has(> .home) { padding: 1rem 1.25rem 1.25rem; }
 /* The panes fill the window below the figures, each scrolling on its own. */
 .home { display: flex; flex-direction: column; height: calc(100dvh - var(--top-h) - 2.25rem); min-height: 34rem; }
 .home .tiles { margin-bottom: 0.85rem; }
-.panes { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(340px, 390px) minmax(0, 1fr) minmax(0, 1.3fr); gap: 0.75rem; }
+/* Eight columns with the cards' gap: the left pane takes two, so it lines up with the first card
+   (a quarter of the row), and the workflows and the activity take three each, half the rest. */
+.panes { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 0.75rem; }
+.panes > .nav-pane { grid-column: span 2; }
+.panes > .wfs-pane, .panes > .runs-pane { grid-column: span 3; }
 .pane { background: var(--glass); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); display: flex; flex-direction: column; min-height: 0; min-width: 0; overflow: hidden; }
 .pane-head { display: flex; align-items: center; gap: 0.6rem; padding: 0.6rem 0.85rem; border-bottom: 1px solid var(--border); min-height: 3.1rem; flex: none; }
 .pane-head .chips.filters { margin: 0; flex-wrap: nowrap; }
@@ -589,23 +593,23 @@ main:has(> .home) { padding: 1rem 1.25rem 1.25rem; }
 /* Right: runs. */
 .runs-pane .table-wrap { overflow: visible; background: none; border: 0; border-radius: 0; box-shadow: none; } /* the pane is its frame */
 .runs-pane thead th { position: sticky; top: 0; z-index: 1; background: var(--surface); }
-.runs-pane.one-wf .wf-col { display: none; }
+/* A run's workflow name with its result on the right; a long name is cut, never the result. */
+.runs-pane .name-line { display: flex; align-items: center; gap: 0.45rem; min-width: 0; }
+.runs-pane .name-line a.name { min-width: 0; }
+.runs-pane .name-line > :last-child { flex: none; }
 .runs-pane td.num .sub { display: block; color: var(--muted); font-size: 0.8rem; }
 /* Fixed columns, details cut with … when too long, so the table fits the pane. */
 .runs-pane table { table-layout: fixed; }
-.runs-pane th:nth-child(1) { width: 6.75rem; }
-.runs-pane th:nth-child(3) { width: 8.75rem; }
-.runs-pane th:nth-child(4) { width: 7.25rem; }
+.runs-pane th:nth-child(2) { width: 8.75rem; }
+.runs-pane th:nth-child(3) { width: 7.25rem; }
 .runs-pane td { overflow: hidden; }
 .runs-pane td .sub, .runs-pane td a.name { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .runs-pane .trigger { overflow: hidden; text-overflow: ellipsis; }
 
-@media (max-width: 1280px) {
-  .panes { grid-template-columns: minmax(310px, 340px) minmax(0, 1fr) minmax(0, 1.2fr); }
-}
 /* Narrow screens: one pane at a time, with a way back. */
 @media (max-width: 1099px) {
   .panes { grid-template-columns: minmax(0, 1fr); }
+  .panes > .nav-pane, .panes > .wfs-pane, .panes > .runs-pane { grid-column: auto; }
   .home[data-level='nav'] .wfs-pane, .home[data-level='nav'] .runs-pane,
   .home[data-level='wfs'] .nav-pane, .home[data-level='wfs'] .runs-pane,
   .home[data-level='runs'] .nav-pane, .home[data-level='runs'] .wfs-pane { display: none; }
