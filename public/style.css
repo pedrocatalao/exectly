@@ -525,13 +525,21 @@ main:has(> .home) { padding: 1rem 1.25rem 1.25rem; }
 .home.kbd .wfs-pane.kbd-active .wf-item.on,
 .home.kbd .nav-pane.kbd-active .col.kbd-col .nav-item.on { box-shadow: inset 3px 0 0 var(--cursor); }
 .home.kbd .runs-pane.kbd-active tr.kbd-cursor td:first-child { box-shadow: inset 3px 0 0 var(--cursor); }
+/* The cursor's green also glows out of the bar and fades away to the right, over the wave. At full
+   size the glow doesn't move when the wave's position does. */
+.home.kbd .wfs-pane.kbd-active .wf-item.on,
+.home.kbd .nav-pane.kbd-active .col.kbd-col .nav-item.on,
+.home.kbd .runs-pane.kbd-active tr.kbd-cursor {
+  background-image: linear-gradient(to right, color-mix(in srgb, var(--cursor) 22%, transparent), transparent min(70%, 16rem)), var(--wave);
+  background-size: 100% 100%, 500% 100%;
+}
 /* What's selected, in any list (and the run picked in the activity table): a slow, soft wave of light across its row. */
 .nav-item.on, .wf-item.on, .runs-pane tr.kbd-cursor {
   /* The band has the blue of the active pane's header, a little softer, fading out over about three
      rows' width each side. It starts and ends out of sight (the image is five rows
      wide), so each pass drifts in from the left and out to the right, and the
      restart doesn't show. 36s keeps the drift as slow as before over the longer way. */
-  background: linear-gradient(100deg,
+  --wave: linear-gradient(100deg,
     var(--surface-2) 20%,
     color-mix(in srgb, var(--info) 3%, var(--surface-2)) 32%,
     color-mix(in srgb, var(--info) 8%, var(--surface-2)) 42%,
@@ -539,6 +547,7 @@ main:has(> .home) { padding: 1rem 1.25rem 1.25rem; }
     color-mix(in srgb, var(--info) 8%, var(--surface-2)) 58%,
     color-mix(in srgb, var(--info) 3%, var(--surface-2)) 68%,
     var(--surface-2) 80%);
+  background: var(--wave);
   background-size: 500% 100%;
   animation: selected-wave 36s linear infinite;
 }
