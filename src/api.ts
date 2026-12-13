@@ -4,10 +4,11 @@ import { type Access, type RepoAccess, findRepo, getAccess, reposKey, requireWri
 import { type Session, getSession } from './auth.ts';
 import { CronError, describeCron, isValidTimeZone, nextRun, nextRuns, parseCron } from './cron.ts';
 import { type CronHistory, cronHistory, cronSummary, githubCron, withLateness } from './githubCron.ts';
-import { type Dispatchable, armClock, dispatchSchedule, recordRuns } from './dispatcher.ts';
+import { type Dispatchable, announceRefused, armClock, dispatchSchedule, recordRuns } from './dispatcher.ts';
 import type { Env } from './env.ts';
 import { GitHubError, dispatchWorkflow, gh, installationToken } from './github.ts';
-import { HttpError, decodeBase64Utf8, encodeBase64Utf8, json } from './util.ts';
+import { HttpError, decodeBase64Utf8, encodeBase64Utf8, json, seal, unseal } from './util.ts';
+import { type DestinationKind, KIND_LABEL, type NotifyChoice, canChange, postMessage, urlHint, validName, validNotify, validWebhook } from './notify.ts';
 import { type GhRun, toRun } from './live.ts';
 import { EditError, type WorkflowChange, applyChange } from './workflowEdit.ts';
 import { type FlowJob, dispatchInfo, flowJobs, listDispatchable, listWorkflows } from './workflows.ts';
@@ -65,6 +66,14 @@ export async function handleApi(req: Request, env: Env, url: URL): Promise<Respo
     if (method === 'DELETE') return deleteSchedule(env, access, id);
   }
   if ((m = /^\/schedules\/(\d+)\/run$/.exec(path)) && method === 'POST') return runNow(env, session, access, Number(m[1]));
+  if (path === '/destinations' && method === 'GET') return listDestinations(env, access);
+  if (path === '/destinations' && method === 'POST') return createDestination(req, env, session, access);
+  if (path === '/destinations/test' && method === 'POST') return testDestination(req, env, access);
+  if ((m = /^\/destinations\/(\d+)$/.exec(path))) {
+    const id = Number(m[1]);
+    if (method === 'PATCH') return updateDestination(req, env, session, access, id);
+    if (method === 'DELETE') return deleteDestination(env, access, id);
+  }
   if (path === '/runs' && method === 'GET') return listRuns(env, access, url);
   if (path === '/stats' && method === 'GET') return stats(env, access, url);
   if (path === '/stats/github' && method === 'GET') return githubStats(env, access, url);
@@ -579,7 +588,39 @@ async function getSchedule(env: Env, access: Access, id: number): Promise<Respon
       return null;
     }),
   ]);
-  return json({ schedule: toApi(row, access), runs: runs.results, github });
+  return json({ schedule: { ...toApi(row, access), notify: await scheduleNotify(env, id) }, runs: runs.results, github });
+}
+
+async function scheduleNotify(env: Env, id: number): Promise<NotifyChoice[]> {
+  const rows = await env.DB.prepare(`SELECT destination_id, on_started, on_succeeded, on_failed FROM schedule_notify WHERE schedule_id = ? ORDER BY destination_id`)
+    .bind(id)
+    .all<{ destination_id: number; on_started: number; on_succeeded: number; on_failed: number }>();
+  return rows.results.map((r) => ({
+    destination_id: r.destination_id,
+    events: [r.on_started && 'started', r.on_succeeded && 'succeeded', r.on_failed && 'failed'].filter(Boolean) as NotifyChoice['events'],
+  }));
+}
+
+/** Replace a schedule's channels. They must be its own account's. */
+async function saveNotify(env: Env, scheduleId: number, accountId: number, choices: NotifyChoice[]): Promise<void> {
+  if (choices.length) {
+    const found = await env.DB.prepare(`SELECT id FROM destinations WHERE account_id = ? AND id IN (SELECT value FROM json_each(?))`)
+      .bind(accountId, JSON.stringify(choices.map((c) => c.destination_id)))
+      .all<{ id: number }>();
+    if (found.results.length !== choices.length) throw new HttpError(400, 'A notification destination is gone, or belongs to another account');
+  }
+  await env.DB.batch([
+    env.DB.prepare(`DELETE FROM schedule_notify WHERE schedule_id = ?`).bind(scheduleId),
+    ...choices.map((c) =>
+      env.DB.prepare(`INSERT INTO schedule_notify (schedule_id, destination_id, on_started, on_succeeded, on_failed) VALUES (?, ?, ?, ?, ?)`).bind(
+        scheduleId,
+        c.destination_id,
+        c.events.includes('started') ? 1 : 0,
+        c.events.includes('succeeded') ? 1 : 0,
+        c.events.includes('failed') ? 1 : 0,
+      ),
+    ),
+  ]);
 }
 
 /** GitHub's own cron runs read per page: one page, the latest 100. */
@@ -669,6 +710,7 @@ async function createSchedule(req: Request, env: Env, session: Session, access: 
   const inputs = validInputs(body.inputs);
   const ref = validRef(body.ref, repo.default_branch);
   const enabled = body.enabled !== false;
+  const notify = body.notify !== undefined ? validNotify(body.notify) : [];
 
   const token = await installationToken(env, repo.installation_id);
   const workflow = (await listDispatchable(env, token, repo.id, repo.owner, repo.name)).find((w) => w.id === Number(body.workflow_id));
@@ -702,6 +744,7 @@ async function createSchedule(req: Request, env: Env, session: Session, access: 
       now,
     )
     .first<{ id: number }>();
+  if (notify.length) await saveNotify(env, row!.id, repo.account_id, notify);
   if (next !== null) await armClock(env);
   return getSchedule(env, access, row!.id).then((r) => new Response(r.body, { status: 201, headers: r.headers }));
 }
@@ -718,6 +761,7 @@ async function updateSchedule(req: Request, env: Env, access: Access, id: number
   const ref = body.ref !== undefined ? validRef(body.ref, s.ref) : s.ref;
   const inputs = body.inputs !== undefined ? JSON.stringify(validInputs(body.inputs)) : s.inputs_json;
   const enabled = body.enabled !== undefined ? body.enabled === true : s.enabled === 1;
+  if (body.notify !== undefined) await saveNotify(env, id, s.account_id, validNotify(body.notify));
 
   const now = Date.now();
   const timingChanged = cron !== s.cron || timezone !== s.timezone || enabled !== (s.enabled === 1);
@@ -750,9 +794,153 @@ async function runNow(env: Env, session: Session, access: Access, id: number): P
   requireWrite(findRepo(access, s.repo_id));
   // As the person, like the Run button: only scheduled runs show the bot.
   const result = await dispatchSchedule(env, s, session.accessToken);
-  await recordRuns(env, [{ schedule: s, kind: 'manual', scheduledFor: result.dispatchedAt, result }]);
+  const entries = [{ schedule: s, kind: 'manual' as const, scheduledFor: result.dispatchedAt, result }];
+  await announceRefused(env, entries, await recordRuns(env, entries), 10);
   if (result.error) throw new HttpError(502, `GitHub refused the dispatch (${result.status}): ${result.error}`);
   return json({ ok: true, html_url: result.htmlUrl });
+}
+
+// ---- notification destinations ----
+// An account's Slack and Google Chat channels. Anyone who can push to one of
+// its repos can add one and use any. Changing or deleting one also needs push
+// access to the repos of every schedule posting to it (see canChange).
+
+interface DestinationRow {
+  id: number;
+  account_id: number;
+  kind: DestinationKind;
+  name: string;
+  url_hint: string;
+  url_sealed: string;
+  updated_at: number;
+  updated_by_login: string | null;
+  repo_ids: string;
+}
+
+const DESTINATION_SELECT = `
+  SELECT d.*, u.login AS updated_by_login,
+         (SELECT json_group_array(s.repo_id) FROM schedule_notify n JOIN schedules s ON s.id = n.schedule_id
+           WHERE n.destination_id = d.id) AS repo_ids
+    FROM destinations d LEFT JOIN users u ON u.id = d.updated_by`;
+
+const writableIn = (access: Access, accountId: number) => access.repos.some((r) => r.account_id === accountId && r.can_write);
+
+function destinationApi(d: DestinationRow, access: Access) {
+  const repoIds = JSON.parse(d.repo_ids || '[]') as number[];
+  // Schedules in repos this person can't push to (or can't see): counted, never named.
+  const blocked = repoIds.filter((id) => !access.repos.some((r) => r.id === id && r.can_write)).length;
+  const writable = writableIn(access, d.account_id);
+  return {
+    id: d.id,
+    account_id: d.account_id,
+    kind: d.kind,
+    name: d.name,
+    url_hint: d.url_hint,
+    schedules: repoIds.length,
+    blocked,
+    can_use: writable,
+    can_change: canChange(writable, blocked),
+    updated_at: d.updated_at,
+    updated_by: d.updated_by_login,
+  };
+}
+
+async function listDestinations(env: Env, access: Access): Promise<Response> {
+  const rows = await env.DB.prepare(`${DESTINATION_SELECT} WHERE d.account_id IN (SELECT value FROM json_each(?)) ORDER BY d.name COLLATE NOCASE, d.id`)
+    .bind(JSON.stringify(access.accounts.map((a) => a.id)))
+    .all<DestinationRow>();
+  return json({ destinations: rows.results.map((d) => destinationApi(d, access)) });
+}
+
+async function loadDestination(env: Env, access: Access, id: number): Promise<DestinationRow> {
+  const d = await env.DB.prepare(`${DESTINATION_SELECT} WHERE d.id = ?`).bind(id).first<DestinationRow>();
+  if (!d || !access.accounts.some((a) => a.id === d.account_id)) throw new HttpError(404, 'Destination not found');
+  return d;
+}
+
+function requireChange(d: DestinationRow, access: Access): void {
+  const api = destinationApi(d, access);
+  if (!api.can_use) throw new HttpError(403, 'You need push access to a repository of this account to change its notifications');
+  if (!api.can_change) {
+    throw new HttpError(
+      403,
+      `This destination posts for ${api.blocked === 1 ? 'a schedule' : `${api.blocked} schedules`} in repositories you can’t push to, so you can’t change it. You can still use it, or add another.`,
+    );
+  }
+}
+
+async function createDestination(req: Request, env: Env, session: Session, access: Access): Promise<Response> {
+  const body = await readBody(req);
+  const accountId = Number(body.account_id);
+  if (!access.accounts.some((a) => a.id === accountId)) throw new HttpError(404, 'Account not found');
+  if (!writableIn(access, accountId)) throw new HttpError(403, 'You need push access to a repository of this account to add notifications');
+  const name = validName(body.name);
+  const { kind, url } = validWebhook(body.kind, body.url);
+  const now = Date.now();
+  const row = await env.DB.prepare(
+    `INSERT INTO destinations (account_id, kind, name, url_sealed, url_hint, created_by, created_at, updated_by, updated_at)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?6, ?7) RETURNING id`,
+  )
+    .bind(accountId, kind, name, await seal(env.SESSION_SECRET, url), urlHint(kind, url), session.user.id, now)
+    .first<{ id: number }>();
+  return json({ destination: destinationApi(await loadDestination(env, access, row!.id), access) }, 201);
+}
+
+async function updateDestination(req: Request, env: Env, session: Session, access: Access, id: number): Promise<Response> {
+  const d = await loadDestination(env, access, id);
+  requireChange(d, access);
+  const body = await readBody(req);
+  const name = body.name !== undefined ? validName(body.name) : d.name;
+  // The URL is never sent back, so it only changes when a new one is given (with its kind).
+  const hook = body.url !== undefined && body.url !== '' ? validWebhook(body.kind ?? d.kind, body.url) : null;
+  if (!hook && body.kind !== undefined && body.kind !== d.kind) throw new HttpError(400, `Paste the ${KIND_LABEL[body.kind as DestinationKind] ?? ''} webhook URL too`);
+  await env.DB.prepare(`UPDATE destinations SET name = ?, kind = ?, url_sealed = ?, url_hint = ?, updated_by = ?, updated_at = ? WHERE id = ?`)
+    .bind(
+      name,
+      hook?.kind ?? d.kind,
+      hook ? await seal(env.SESSION_SECRET, hook.url) : d.url_sealed,
+      hook ? urlHint(hook.kind, hook.url) : d.url_hint,
+      session.user.id,
+      Date.now(),
+      id,
+    )
+    .run();
+  return json({ destination: destinationApi(await loadDestination(env, access, id), access) });
+}
+
+async function deleteDestination(env: Env, access: Access, id: number): Promise<Response> {
+  const d = await loadDestination(env, access, id);
+  requireChange(d, access);
+  await env.DB.batch([
+    env.DB.prepare(`DELETE FROM schedule_notify WHERE destination_id = ?`).bind(id),
+    env.DB.prepare(`DELETE FROM destinations WHERE id = ?`).bind(id),
+  ]);
+  return json({ ok: true });
+}
+
+/** "Send test": to a saved destination (by id), or to a URL being added. */
+async function testDestination(req: Request, env: Env, access: Access): Promise<Response> {
+  const body = await readBody(req);
+  let kind: DestinationKind;
+  let url: string;
+  let name: string;
+  if (body.id !== undefined) {
+    const d = await loadDestination(env, access, Number(body.id));
+    if (!writableIn(access, d.account_id)) throw new HttpError(403, 'You need push access to a repository of this account to use its notifications');
+    kind = d.kind;
+    url = await unseal(env.SESSION_SECRET, d.url_sealed);
+    name = d.name;
+  } else {
+    ({ kind, url } = validWebhook(body.kind, body.url));
+    name = typeof body.name === 'string' && body.name.trim() ? body.name.trim() : 'this destination';
+  }
+  const label = kind === 'slack' ? name.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') : name.replace(/</g, '‹').replace(/>/g, '›');
+  try {
+    await postMessage(kind, url, `👋 <${env.APP_URL}|Exectly.at> can post here. Schedules that pick *${label}* will post their runs to this channel.`);
+  } catch (e) {
+    throw new HttpError(502, `The test message didn’t go through. ${e instanceof Error ? e.message : String(e)}`);
+  }
+  return json({ ok: true });
 }
 
 // ---- runs & stats ----

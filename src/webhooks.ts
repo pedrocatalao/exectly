@@ -3,6 +3,7 @@
 import { resumeAccount } from './dispatcher.ts';
 import type { Env } from './env.ts';
 import { type GhRun, publishRun, toRun } from './live.ts';
+import { EVENT_BIT, type NotifyEvent, conclusionEvent, notifySchedules } from './notify.ts';
 import { HttpError, hexToBytes, hmacSha256, json, timingSafeEqual } from './util.ts';
 
 interface InstallationEvent {
@@ -13,7 +14,7 @@ interface InstallationEvent {
 interface WorkflowRunEvent {
   action: string;
   workflow_run: GhRun;
-  repository: { id: number; owner: { id: number } };
+  repository: { id: number; full_name: string; owner: { id: number } };
 }
 
 export async function handleWebhook(req: Request, env: Env): Promise<Response> {
@@ -111,10 +112,11 @@ async function onWorkflowRun(env: Env, e: WorkflowRunEvent): Promise<void> {
   if (typeof caches !== 'undefined') await caches.default.delete(new Request(`${env.APP_URL}/__cache/repo-actions/${e.repository.id}`));
   if (e.action !== 'in_progress' && e.action !== 'completed') return;
   // Only runs we dispatched have a row; for every other run this matches nothing.
-  await env.DB.prepare(
+  const row = await env.DB.prepare(
     `UPDATE runs SET status = ?, conclusion = ?, html_url = COALESCE(html_url, ?),
             started_at = COALESCE(started_at, ?), completed_at = ?
-      WHERE workflow_run_id = ?`,
+      WHERE workflow_run_id = ?
+      RETURNING id, schedule_id, notified, started_at, completed_at`,
   )
     .bind(
       r.status,
@@ -124,5 +126,33 @@ async function onWorkflowRun(env: Env, e: WorkflowRunEvent): Promise<void> {
       e.action === 'completed' ? Date.parse(r.updated_at) : null,
       r.id,
     )
-    .run();
+    .first<{ id: number; schedule_id: number; notified: number; started_at: number | null; completed_at: number | null }>();
+  if (row) await announce(env, e, row);
+}
+
+/**
+ * Post the run to the schedule's channels: "started" once it's in progress,
+ * then how it ended. Each is marked on the run first, and only if it wasn't
+ * already, so a webhook GitHub delivers twice posts once. If GitHub's
+ * in_progress event never came, "started" goes out just before the result.
+ */
+async function announce(
+  env: Env,
+  e: WorkflowRunEvent,
+  row: { id: number; schedule_id: number; notified: number; started_at: number | null; completed_at: number | null },
+): Promise<void> {
+  const r = e.workflow_run;
+  const result = e.action === 'completed' ? conclusionEvent(r.conclusion) : null;
+  const due: NotifyEvent[] = ['started' as const, ...(result ? [result] : [])].filter((ev) => !(row.notified & EVENT_BIT[ev]));
+  if (!due.length) return;
+  const bits = due.reduce((acc, ev) => acc | EVENT_BIT[ev], 0);
+  const claimed = await env.DB.prepare(`UPDATE runs SET notified = notified | ? WHERE id = ? AND notified = ?`).bind(bits, row.id, row.notified).run();
+  if (!claimed.meta.changes) return; // another delivery of this event got there first
+  const seconds = row.started_at && row.completed_at ? (row.completed_at - row.started_at) / 1000 : null;
+  const notice = { workflow: r.name || r.display_title, repo: e.repository.full_name, ref: r.head_branch, number: r.run_number, seconds, url: r.html_url };
+  try {
+    await notifySchedules(env, due.map((event) => ({ scheduleId: row.schedule_id, notice: { ...notice, event } })));
+  } catch (err) {
+    console.error('notify failed', err);
+  }
 }

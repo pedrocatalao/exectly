@@ -3,6 +3,7 @@
 import { MAX_DISPATCHES_PER_TICK, RUN_RETENTION_DAYS, type Env } from './env.ts';
 import { CronError, nextRun, parseCron } from './cron.ts';
 import { type DispatchResult, GitHubError, dispatchWorkflow, installationToken } from './github.ts';
+import { notifySchedules } from './notify.ts';
 
 export interface ScheduleRow {
   id: number;
@@ -100,10 +101,40 @@ async function dispatchDue(env: Env, rows: Dispatchable[], now: number): Promise
   if (!won.length) return;
 
   const results = await Promise.all(won.map((s) => dispatchSchedule(env, s)));
-  await recordRuns(
-    env,
-    won.map((s, i) => ({ schedule: s, kind: 'schedule', scheduledFor: s.next_run_at ?? now, result: results[i] })),
-  );
+  const entries = won.map((s, i) => ({ schedule: s, kind: 'schedule' as const, scheduledFor: s.next_run_at ?? now, result: results[i] }));
+  const ids = await recordRuns(env, entries);
+  await announceRefused(env, entries, ids, MAX_NOTICES_PER_TICK);
+}
+
+/**
+ * Posts left in a tick's budget once every schedule has gone out (see
+ * MAX_DISPATCHES_PER_TICK): one more query, and at most this many subrequests.
+ */
+const MAX_NOTICES_PER_TICK = 8;
+
+/**
+ * A dispatch GitHub refused never becomes a run, so no webhook will say it
+ * failed: post "failed" for it here, with GitHub's reason.
+ */
+export async function announceRefused(env: Env, entries: { schedule: ScheduleRow; result: DispatchResult }[], ids: number[], limit: number): Promise<void> {
+  const notices = entries
+    .filter((e, i) => e.result.error && ids[i])
+    .map(({ schedule: s, result }) => ({
+      scheduleId: s.id,
+      notice: {
+        event: 'failed' as const,
+        workflow: s.workflow_name,
+        repo: `${s.owner}/${s.repo}`,
+        ref: s.ref,
+        url: `${env.APP_URL}/#/s/${s.id}`,
+        error: `GitHub refused the dispatch${result.status ? ` (${result.status})` : ''}: ${result.error}`,
+      },
+    }));
+  try {
+    await notifySchedules(env, notices, limit);
+  } catch (err) {
+    console.error('notify failed', err);
+  }
 }
 
 /**

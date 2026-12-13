@@ -306,6 +306,7 @@ function route(opts) {
   let modal = null;
   if ((m = /^\/s\/(\d+)$/.exec(path))) modal = { key: `s/${m[1]}`, open: (d) => fillScheduleModal(d, Number(m[1])) };
   else if (path === '/new') modal = { key: `new?${params}`, open: (d) => fillNewModal(d, params) };
+  else if (path === '/notify') modal = { key: 'notify', open: (d) => fillNotifyModal(d, params) };
   // A modal opens over the page as it is; the page's own links set what's selected.
   const sel = modal ? state.home?.sel || selFrom(new URLSearchParams()) : selFrom(params);
   if (!modal) state.homeHref = location.hash || '#/';
@@ -484,6 +485,12 @@ const ICONS = {
   refresh: '<path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 5v6h-6"/>',
   close: '<path d="M6 6l12 12M18 6L6 18"/>',
   back: '<path d="M15 5l-7 7 7 7"/>',
+  // Notifications.
+  bell: '<path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/>',
+  slack: '<path d="M9.5 3.5v17M14.5 3.5v17M3.5 9.5h17M3.5 14.5h17"/>',
+  gchat: '<path d="M4.5 5.5h15v10h-8l-4 3.5v-3.5h-3z"/>',
+  lock: '<rect x="5.5" y="10.5" width="13" height="9.5" rx="2"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5"/>',
+  edit: '<path d="M14.5 5.5l4 4L9 19H5v-4z"/><path d="M12.5 7.5l4 4"/>',
 };
 function icon(name, cls = 'nav-icon') {
   const el = h('span', { class: cls, 'aria-hidden': 'true' });
@@ -870,6 +877,8 @@ async function renderHome(seq, sel, force = false) {
   const orgList = h('div', { class: 'nav-list' });
   const repoList = h('div', { class: 'nav-list' });
   const toggles = h('span', { class: 'chips tight' });
+  // The selected organization's Slack and Google Chat channels.
+  const notifyLink = h('a', { class: 'nav-item add notify-link', href: '#/notify' }, icon('bell'), h('span', { class: 'label' }, 'Notifications'));
   const navPane = h(
     'section',
     { class: 'pane nav-pane', 'aria-label': 'Organizations and repositories' },
@@ -880,10 +889,11 @@ async function renderHome(seq, sel, force = false) {
       h('div', { class: 'col repos' }, h('div', { class: 'col-title' }, h('span', {}, 'Repositories'), toggles), repoList),
     ),
     // Across both columns, at the bottom.
-    h('a', { class: 'nav-item add', href: state.me.install_url, target: '_blank', rel: 'noopener' }, '+ Add organization'),
+    h('div', { class: 'nav-foot' }, notifyLink, h('a', { class: 'nav-item add', href: state.me.install_url, target: '_blank', rel: 'noopener' }, '+ Add organization')),
   );
   const searchBox = h('label', { class: 'search-box top-search' }, icon('search', 'glyph'), search, h('kbd', { title: 'Press / to search' }, '/'));
   const drawNav = (animate = false) => {
+    notifyLink.href = sel.org ? `#/notify?org=${encodeURIComponent(sel.org)}` : '#/notify';
     orgList.replaceChildren(
       link({ org: null, repo: null, wf: null }, null, `nav-item${sel.org ? '' : ' on'}`, icon('all'), h('span', { class: 'label' }, 'All')),
       ...state.me.accounts.map((a) => link({ org: a.login, repo: null, wf: null }, null, `nav-item${sel.org === a.login ? ' on' : ''}`, avatar(a.avatar_url), h('span', { class: 'label', title: a.login }, a.login))),
@@ -1611,6 +1621,269 @@ async function fillNewModal(dialog, params) {
     prefill.cron ? h('div', { class: 'banner info' }, 'Prefilled with the cron from this workflow’s ', h('code', {}, 'on: schedule'), ' (GitHub runs it in UTC).') : '',
     h('div', { class: 'card' }, scheduleForm({ account, prefill, fixed, onCancel: () => dialog.close() })),
   );
+}
+
+// ---------- notifications ----------
+// Slack and Google Chat channels, per account. Each schedule picks its own in
+// its settings, and what it posts there.
+
+const KINDS = { slack: 'Slack', gchat: 'Google Chat' };
+const NOTIFY_EVENTS = [
+  ['started', 'Started'],
+  ['succeeded', 'Succeeded'],
+  ['failed', 'Failed'],
+];
+const KIND_HELP = {
+  slack: 'In Slack, add an incoming webhook to the channel (an app with Incoming Webhooks turned on) and paste its URL.',
+  gchat: 'In Google Chat, open the space, then Apps & integrations → Webhooks → Add webhook, and paste its URL.',
+};
+
+function kindIcon(kind) {
+  return h('span', { class: `dest-icon ${kind}`, title: KINDS[kind] }, icon(kind, 'glyph'));
+}
+
+async function loadDestinations() {
+  const { destinations } = await api('/destinations');
+  state.destinations = destinations;
+  return destinations;
+}
+
+async function fillNotifyModal(dialog, params) {
+  const body = dialog.querySelector('.modal-body');
+  await Promise.all([loadRepos(), loadDestinations()]);
+  if (!dialog.isConnected) return;
+  const accounts = state.me.accounts;
+  let account = accounts.find((a) => a.login === params.get('org')) || accounts[0];
+  let editing = null; // a destination's id, or 'new'
+
+  const draw = () => {
+    const list = state.destinations.filter((d) => d.account_id === account.id);
+    const canAdd = (state.repos || []).some((r) => r.account_id === account.id && r.can_write);
+    if (editing === null && !list.length && canAdd) editing = 'new';
+    const head = h(
+      'div',
+      { class: 'page-head notify-head' },
+      h(
+        'div',
+        {},
+        h('h1', {}, 'Notifications'),
+        h('div', { class: 'muted' }, 'Slack and Google Chat channels for ', h('b', {}, account.login), '. Each schedule picks its channels, and what it posts there, in its settings.'),
+      ),
+      canAdd && editing !== 'new' && h('button', { class: 'btn', type: 'button', onclick: () => ((editing = 'new'), draw()) }, '+ Add'),
+    );
+    const switcher =
+      accounts.length > 1 &&
+      h(
+        'div',
+        { class: 'chips notify-orgs' },
+        accounts.map((a) =>
+          h('button', { type: 'button', class: `chip${a.id === account.id ? ' on' : ''}`, onclick: () => {
+            account = a;
+            editing = null;
+            history.replaceState(null, '', `#/notify?org=${encodeURIComponent(a.login)}`);
+            draw();
+          } }, a.login),
+        ),
+      );
+    const rows = list.map((d) => (editing === d.id ? destinationForm(d) : destinationRow(d)));
+    if (editing === 'new') rows.push(destinationForm(null));
+    if (!rows.length) rows.push(h('p', { class: 'muted dest-empty' }, canAdd ? '' : 'No channels here yet. Someone who can push to a repository of this account can add one.'));
+    body.replaceChildren(...[head, switcher, h('div', { class: 'card dest-list' }, rows)].filter(Boolean));
+  };
+
+  const saved = async () => {
+    editing = null;
+    await loadDestinations();
+    if (dialog.isConnected) draw();
+  };
+
+  const destinationRow = (d) => {
+    const facts = [
+      KINDS[d.kind],
+      d.schedules === 1 ? '1 schedule' : `${d.schedules} schedules`,
+      d.blocked ? `${d.blocked} in repositories you can’t push to` : null,
+      d.url_hint,
+    ].filter(Boolean);
+    const lockWhy = d.can_use
+      ? 'It posts for schedules in repositories you can’t push to, so you can’t change it. You can still use it, or add another.'
+      : 'You need push access to a repository of this account to change its notifications.';
+    return h(
+      'div',
+      { class: 'dest-row' },
+      kindIcon(d.kind),
+      h(
+        'div',
+        { class: 'dest-main' },
+        h('div', { class: 'dest-name' }, d.name),
+        h('div', { class: 'dest-sub' }, facts.join(' · ')),
+        d.updated_by && h('div', { class: 'dest-sub' }, `Changed ${rel(d.updated_at)} by ${d.updated_by}`),
+      ),
+      d.can_use && h('button', { class: 'btn small', type: 'button', onclick: (ev) => sendTest(ev.currentTarget, { id: d.id }) }, 'Send test'),
+      d.can_change
+        ? h('button', { class: 'btn icon-btn', type: 'button', 'aria-label': `Edit ${d.name}`, title: 'Edit', onclick: () => ((editing = d.id), draw()) }, icon('edit', 'glyph'))
+        : h('span', { class: 'dest-lock', title: lockWhy, 'aria-label': lockWhy, role: 'img' }, icon('lock', 'glyph')),
+    );
+  };
+
+  const destinationForm = (d) => {
+    let kind = d?.kind || 'slack';
+    const error = h('span', { class: 'form-error', role: 'alert' });
+    const help = h('small', {}, KIND_HELP[kind]);
+    const name = h('input', { type: 'text', value: d?.name || '', placeholder: kind === 'slack' ? '#deploys' : 'Releases space', maxlength: 80, required: true, autocomplete: 'off' });
+    const url = h('input', {
+      type: 'url',
+      class: 'mono',
+      placeholder: d ? 'Paste a new URL to replace it' : kind === 'slack' ? 'https://hooks.slack.com/services/…' : 'https://chat.googleapis.com/v1/spaces/…',
+      required: !d,
+      autocomplete: 'off',
+      spellcheck: 'false',
+    });
+    const kindChips = h(
+      'div',
+      { class: 'chips' },
+      Object.entries(KINDS).map(([k, label]) =>
+        h('button', { type: 'button', class: `chip${k === kind ? ' on' : ''}`, 'data-kind': k, onclick: () => {
+          kind = k;
+          kindChips.querySelectorAll('.chip').forEach((c) => c.classList.toggle('on', c.dataset.kind === k));
+          help.textContent = KIND_HELP[k];
+          if (!d) url.placeholder = k === 'slack' ? 'https://hooks.slack.com/services/…' : 'https://chat.googleapis.com/v1/spaces/…';
+          if (!d) name.placeholder = k === 'slack' ? '#deploys' : 'Releases space';
+          // Another service needs its own URL.
+          url.required = !d || k !== d.kind;
+        } }, label),
+      ),
+    );
+    const busy = async (btn, fn) => {
+      error.textContent = '';
+      btn.disabled = true;
+      try {
+        await fn();
+      } catch (e) {
+        error.textContent = e.message;
+      } finally {
+        btn.disabled = false;
+      }
+    };
+    const test = h('button', { class: 'btn', type: 'button', onclick: (ev) => {
+      if (!url.value && d) return sendTest(ev.currentTarget, { id: d.id });
+      if (!url.reportValidity()) return;
+      sendTest(ev.currentTarget, { kind, url: url.value, name: name.value }, error);
+    } }, 'Send test');
+    const form = h(
+      'form',
+      {
+        class: 'dest-form',
+        onsubmit: (ev) => {
+          ev.preventDefault();
+          busy(form.querySelector('button[type=submit]'), async () => {
+            if (d) await api(`/destinations/${d.id}`, { method: 'PATCH', body: { name: name.value, kind, url: url.value } });
+            else await api('/destinations', { method: 'POST', body: { account_id: account.id, kind, name: name.value, url: url.value } });
+            toast(d ? 'Saved' : 'Destination added');
+            await saved();
+          });
+        },
+      },
+      h('div', { class: 'dest-form-head' }, h('b', {}, d ? `Edit ${d.name}` : 'New destination'), kindChips),
+      h('div', { class: 'row' }, h('label', { class: 'field' }, h('span', {}, 'Name'), name), h('label', { class: 'field' }, h('span', {}, 'Webhook URL'), url, help)),
+      h(
+        'div',
+        { class: 'form-foot' },
+        error,
+        d &&
+          h('button', { class: 'btn danger', type: 'button', onclick: (ev) => {
+            const users = d.schedules ? ` ${d.schedules === 1 ? 'One schedule posts' : `${d.schedules} schedules post`} to it and will stop.` : '';
+            if (!confirm(`Delete “${d.name}”?${users}`)) return;
+            busy(ev.currentTarget, async () => {
+              await api(`/destinations/${d.id}`, { method: 'DELETE' });
+              toast('Deleted');
+              await saved();
+            });
+          } }, 'Delete'),
+        (d || state.destinations.some((x) => x.account_id === account.id)) && h('button', { class: 'btn ghost', type: 'button', onclick: () => ((editing = null), draw()) }, 'Cancel'),
+        test,
+        h('button', { class: 'btn primary', type: 'submit' }, d ? 'Save' : 'Add'),
+      ),
+    );
+    return form;
+  };
+
+  draw();
+}
+
+async function sendTest(btn, body, errorBox) {
+  btn.disabled = true;
+  try {
+    await api('/destinations/test', { method: 'POST', body });
+    toast('Test message sent');
+  } catch (e) {
+    if (errorBox) errorBox.textContent = e.message;
+    else toast(e.message, 'bad');
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+/**
+ * A schedule's channels in its form: one row per channel it posts to, with what
+ * it posts, and a picker for the account's others. `accountId()` says whose.
+ */
+function notifyPicker(accountId, initial = []) {
+  const picks = new Map(initial.map((c) => [c.destination_id, new Set(c.events)]));
+  let shownFor = accountId();
+  const box = h('fieldset', { class: 'notify' });
+  const draw = () => {
+    const id = accountId();
+    if (id !== shownFor) {
+      picks.clear(); // another account: its own channels
+      shownFor = id;
+    }
+    const all = state.destinations ? state.destinations.filter((d) => d.account_id === id) : null;
+    const org = state.me.accounts.find((a) => a.id === id)?.login;
+    const setUp = h('a', { href: org ? `#/notify?org=${encodeURIComponent(org)}` : '#/notify' }, 'Notifications');
+    const rows = [...picks].map(([destId, events]) => {
+      const d = all?.find((x) => x.id === destId);
+      if (!d) return null;
+      return h(
+        'div',
+        { class: 'notify-row' },
+        h('span', { class: 'notify-name' }, kindIcon(d.kind), h('span', { class: 'label', title: d.name }, d.name)),
+        h(
+          'span',
+          { class: 'notify-events' },
+          NOTIFY_EVENTS.map(([ev, label]) =>
+            h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: events.has(ev), onchange: (e) => (e.target.checked ? events.add(ev) : events.delete(ev)) }), label),
+          ),
+        ),
+        h('button', { class: 'btn icon-btn', type: 'button', 'aria-label': `Stop posting to ${d.name}`, title: 'Remove', onclick: () => (picks.delete(destId), draw()) }, icon('close', 'glyph')),
+      );
+    });
+    const rest = (all || []).filter((d) => !picks.has(d.id));
+    const adder =
+      rest.length &&
+      h(
+        'select',
+        { 'data-placeholder': '+ Add a destination', onchange: (e) => {
+          const v = Number(e.target.value);
+          if (v) picks.set(v, new Set());
+          draw();
+        } },
+        h('option', { value: '' }, '+ Add a destination'),
+        rest.map((d) => h('option', { value: d.id }, `${d.name} (${KINDS[d.kind]})`)),
+      );
+    const hint = !all
+      ? h('p', { class: 'hint' }, 'Loading channels…')
+      : !all.length
+        ? h('p', { class: 'hint' }, 'No Slack or Google Chat channels for this account yet. Add them in ', setUp, '.')
+        : h('p', { class: 'hint' }, 'Tick what each channel gets. Channels are set up in ', setUp, '.');
+    box.replaceChildren(h('legend', {}, 'Notify'), ...rows.filter(Boolean), adder ? h('div', { class: 'notify-add' }, adder) : '', hint);
+  };
+  draw();
+  loadDestinations().then(draw, () => {}); // fresh each time: someone may have changed them
+  return {
+    box,
+    redraw: draw,
+    value: () => [...picks].filter(([, ev]) => ev.size).map(([destination_id, ev]) => ({ destination_id, events: [...ev] })),
+  };
 }
 
 /**
@@ -2999,6 +3272,9 @@ function scheduleForm({ schedule, account, prefill = {}, fixed = false, onCancel
   tzSel.addEventListener('change', updatePreview);
   updatePreview();
 
+  const notify = notifyPicker(() => (editing ? schedule.account_id : Number(accountSel.value)), schedule?.notify);
+  accountSel.addEventListener('change', notify.redraw);
+
   const enabledBox = h('input', { type: 'checkbox', role: 'switch', checked: true });
   const removeCronBox = !editing && prefill.cron ? h('input', { type: 'checkbox', role: 'switch', checked: true }) : null;
   const submit = h('button', { class: 'btn primary', type: 'submit' }, editing ? 'Save changes' : 'Create schedule');
@@ -3010,7 +3286,7 @@ function scheduleForm({ schedule, account, prefill = {}, fixed = false, onCancel
         ev.preventDefault();
         errorBox.textContent = '';
         submit.disabled = true;
-        const body = { ref: refInput.value, inputs: collectInputs(inputsBox), cron: cronInput.value, timezone: tzSel.value };
+        const body = { ref: refInput.value, inputs: collectInputs(inputsBox), cron: cronInput.value, timezone: tzSel.value, notify: notify.value() };
         try {
           if (editing) {
             await api(`/schedules/${schedule.id}`, { method: 'PATCH', body });
@@ -3055,6 +3331,7 @@ function scheduleForm({ schedule, account, prefill = {}, fixed = false, onCancel
     h('div', { class: 'chips' }, presets.map(([label, expr]) => h('button', { type: 'button', class: 'chip', onclick: () => ((cronInput.value = expr), updatePreview()) }, label))),
     h('div', { style: 'height:0.75rem' }),
     preview,
+    notify.box,
     h('label', { class: 'field' }, h('span', {}, 'Branch'), refInput, h('small', {}, 'The workflow runs from this branch.')),
     inputsBox,
     !editing && h('label', { class: 'check' }, enabledBox, 'Start enabled'),

@@ -625,6 +625,41 @@ main:has(> .home) { padding: 1rem 1.25rem 1.25rem; }
   .pane-head .chips.filters { overflow-x: auto; }
 }
 
+/* ---- notifications ---- */
+.nav-foot { display: flex; align-items: stretch; border-top: 1px solid var(--border); flex: none; }
+.nav-foot .nav-item.add { border-top: 0; }
+.nav-foot .notify-link { flex: 1; }
+.notify-head { flex-wrap: nowrap; }
+.notify-head > div:first-child { flex: 1; min-width: 0; }
+.notify-head > .btn { flex: none; }
+.notify-orgs { margin: -0.25rem 0 1rem; }
+.dest-list { padding: 0; overflow: hidden; }
+.dest-row { display: flex; align-items: center; gap: 0.75rem; padding: 0.85rem 1.1rem; border-bottom: 1px solid var(--border); }
+.dest-list > :last-child { border-bottom: 0; }
+.dest-icon { width: 2rem; height: 2rem; border-radius: 8px; display: inline-grid; place-items: center; flex: none; }
+.dest-icon.slack { background: color-mix(in srgb, #8b5cf6 16%, transparent); color: #8b5cf6; }
+.dest-icon.gchat { background: var(--good-soft); color: var(--good); }
+.dest-main { flex: 1; min-width: 0; }
+.dest-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dest-sub { font-size: 0.83rem; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dest-lock { width: 2rem; height: 2rem; display: inline-grid; place-items: center; color: var(--muted); flex: none; cursor: help; }
+.dest-form { padding: 1rem 1.1rem; background: var(--surface-2); border-bottom: 1px solid var(--border); }
+.dest-form-head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap; margin-bottom: 0.85rem; }
+.dest-form .form-foot { flex-wrap: wrap; }
+.dest-empty { margin: 0; padding: 1rem 1.1rem; }
+.dest-empty:empty { display: none; }
+fieldset.notify { padding-bottom: 0.15rem; }
+.notify-row { display: flex; align-items: center; gap: 0.75rem; padding: 0.4rem 0; border-bottom: 1px solid var(--border); }
+.notify-name { display: flex; align-items: center; gap: 0.55rem; flex: 1; min-width: 0; font-weight: 600; }
+.notify-name .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.notify-name .dest-icon { width: 1.6rem; height: 1.6rem; border-radius: 6px; }
+.notify-name .dest-icon svg { width: 15px; height: 15px; }
+.notify-events { display: flex; gap: 0.9rem; flex-wrap: wrap; }
+.notify-events label.check { margin: 0; gap: 0.35rem; font-size: 0.9rem; }
+.notify-add { margin-top: 0.6rem; max-width: 18rem; }
+fieldset.notify .hint { margin: 0.6rem 0 0.85rem; }
+@media (max-width: 640px) { .notify-row { flex-wrap: wrap; } }
+
 /* ---- a schedule (or a new one) in a modal over the page ---- */
 .dialog.page-modal { width: min(1000px, calc(100vw - 2rem)); max-height: calc(100dvh - 3rem); padding: 0; background: var(--bg); overflow-y: auto; overscroll-behavior: contain; }
 .modal-body { padding: 1.5rem 1.75rem 1.75rem; outline: none; }
