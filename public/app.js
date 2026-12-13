@@ -663,8 +663,10 @@ async function renderHome(seq, sel, force = false) {
   // and unselected again once the search leaves more. A click disarms it.
   let armed = false;
   let autoWf = null;
-  // Until GitHub answers, a repo counts as having workflows.
-  const hasWorkflows = (r) => !dataFor.has(r.id) || dataFor.get(r.id).workflows.length > 0 || schedules.some((s) => s.repo_id === r.id);
+  // A repo is listed once it's known to have workflows, so the list grows as GitHub answers rather than
+  // starting with every repo and shrinking. Until then only a scheduled, picked or failed repo shows.
+  const hasWorkflows = (r) =>
+    dataFor.has(r.id) ? dataFor.get(r.id).workflows.length > 0 || schedules.some((s) => s.repo_id === r.id) : schedules.some((s) => s.repo_id === r.id) || sel.repo === r.id || errors.has(r.id);
   const wfName = (id) => {
     for (const d of dataFor.values()) {
       const w = d.workflows.find((x) => x.id === id);
@@ -730,6 +732,8 @@ async function renderHome(seq, sel, force = false) {
     updateFlow();
     const el =
       activePane === 'nav' ? navPane.querySelector(`.col.${navCol} .nav-item.on`) : activePane === 'wfs' ? wfList.querySelector('.wf-item.on') : activePane === 'runs' ? tbody.querySelector('tr.kbd-cursor') : null;
+    // The activity table's column headers stick over the top rows, so a row stops below them.
+    if (el && activePane === 'runs') el.style.scrollMarginTop = `${tbody.previousElementSibling?.offsetHeight || 0}px`;
     el?.scrollIntoView({ block: 'nearest' });
   };
   const activate = (pane) => {
@@ -898,7 +902,9 @@ async function renderHome(seq, sel, force = false) {
             link({ repo: r.id, wf: null }, 'wfs', `nav-item${sel.repo === r.id ? ' on' : ''}`, h('span', { class: 'label repo-name', title: r.full_name }, h('span', { class: 'owner' }, `${r.owner}/`), r.name)),
           ),
         ),
-        ...(!repos.length && !progress.busy ? [keyed('empty', h('p', { class: 'muted small pane-empty' }, allInOrg().length ? 'No repositories with workflows here.' : 'No repositories here yet.'))] : []),
+        ...(!repos.length
+          ? [keyed('empty', h('p', { class: 'muted small pane-empty' }, progress.busy ? 'Looking for workflows…' : allInOrg().length ? 'No repositories with workflows here.' : 'No repositories here yet.'))]
+          : []),
       ],
       animate,
     );
