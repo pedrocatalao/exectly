@@ -957,7 +957,7 @@ async function renderHome(seq, sel, force = false) {
       const known = new Set(data.workflows.map((w) => w.id));
       const workflows = sel.show === 'scheduled' ? data.workflows.filter((w) => scheduleFor.has(w.id)) : data.workflows;
       items = [
-        ...workflows.map((w) => workflowItem(repo, w, scheduleFor.get(w.id), showRepo)),
+        ...workflows.map((w) => workflowItem(repo, w, scheduleFor.get(w.id), showRepo, data.runs)),
         // A schedule whose workflow GitHub no longer lists (deleted or renamed) stays reachable.
         ...mine.filter((s) => !known.has(s.workflow_id)).map((s) => scheduledItem(repo, s, 'GitHub no longer lists this workflow', showRepo)),
       ];
@@ -1480,7 +1480,7 @@ function gearLink(s) {
   return h('a', { class: 'btn icon-btn', href: `#/s/${s.id}`, 'aria-label': 'Schedule settings', title: 'This schedule: settings, runs and delays' }, icon('gear', 'glyph'));
 }
 
-function workflowItem(repo, w, sched, showRepo) {
+function workflowItem(repo, w, sched, showRepo, runs = []) {
   // Readable files in .github/workflows that this person can push to.
   const canEdit = repo.can_write && w.state === 'active' && w.path.startsWith('.github/workflows/') && w.events.length > 0;
   // Without workflow_dispatch, Run now and Schedule add it first (see withDispatch).
@@ -1515,7 +1515,7 @@ function workflowItem(repo, w, sched, showRepo) {
       ),
       scheduleCell(w, sched, canRun, canEdit && w.dispatchable && (() => openEditDialog(repo, w, 'remove_schedule'))),
     ],
-    [ghRunPill(w.last_run), w.last_run && h('span', { class: 'sub' }, when(w.last_run.created_at), ` · ${eventLabel(w.last_run.event)}`)],
+    [runDots(lastRuns(w, runs)), w.last_run && h('span', { class: 'sub' }, when(w.last_run.created_at), ` · ${eventLabel(w.last_run.event)}`)],
   );
 }
 
@@ -2479,6 +2479,35 @@ async function eachLimited(items, limit, fn, onEach, alive = () => true) {
 function reposFor(login) {
   const acct = login ? state.me.accounts.find((a) => a.login === login) : null;
   return { acct, repos: (state.repos || []).filter((r) => !acct || r.account_id === acct.id) };
+}
+
+/** A workflow's last five runs, newest last, from the repo's recent runs (and its latest run, should that be older than them). */
+function lastRuns(w, runs) {
+  const mine = runs.filter((r) => r.workflow_id === w.id);
+  if (w.last_run && !mine.some((r) => r.id === w.last_run.id)) mine.push(w.last_run);
+  return mine.sort((a, b) => b.created_at - a.created_at).slice(0, 5).reverse();
+}
+
+/** How a run went, as a word and a kind (good, bad, muted, running, queued). */
+function runState(r) {
+  if (r.conclusion === 'success') return ['good', 'succeeded'];
+  if (['cancelled', 'skipped', 'neutral', 'stale'].includes(r.conclusion)) return ['muted', r.conclusion];
+  if (r.conclusion) return ['bad', r.conclusion.replace(/_/g, ' ')];
+  if (r.status === 'in_progress') return ['running', 'running'];
+  return ['queued', (r.status || 'queued').replace(/_/g, ' ')];
+}
+
+/** The last runs as a row of dots, oldest to newest: green, red, grey, and a glowing yellow while one runs. */
+function runDots(list) {
+  if (!list.length) return pill('muted', 'never run');
+  return h(
+    'span',
+    { class: 'run-dots', 'aria-label': `Last runs: ${list.map((r) => runState(r)[1]).join(', ')}` },
+    list.map((r) => {
+      const [kind, word] = runState(r);
+      return h('a', { class: `run-dot ${kind}`, href: r.html_url, target: '_blank', rel: 'noopener', title: `#${r.number} ${word} · ${r.title} · ${when(r.created_at)}` });
+    }),
+  );
 }
 
 function ghRunPill(r) {

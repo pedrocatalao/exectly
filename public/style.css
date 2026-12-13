@@ -11,6 +11,7 @@
   --accent-soft: #fde5e9;
   --good: #15803d;
   --cursor: #059669; /* the keyboard's cursor bar */
+  --running: #eab308; /* a run in progress, as a dot */
   --good-soft: #dcfce7;
   --bad: #b42318;
   --bad-soft: #fee4e2;
@@ -40,6 +41,7 @@
     --accent-soft: #3a1219;
     --good: #4ade80;
     --cursor: #34d399;
+    --running: #facc15;
     --good-soft: #10331d;
     --bad: #f97066;
     --bad-soft: #3d1714;
@@ -569,6 +571,19 @@ main:has(> .home) { padding: 1rem 1.25rem 1.25rem; }
 .wf-info .sched-cell { display: block; }
 .wf-last { flex: none; text-align: right; font-size: 0.8rem; }
 .wf-last .sub { display: block; color: var(--muted); margin-top: 0.15rem; white-space: nowrap; }
+/* A workflow's last runs, oldest to newest: one dot each. The one running glows. */
+.run-dots { display: inline-flex; align-items: center; gap: 0.3rem; padding: 0.2rem 0; }
+.run-dot { width: 0.6rem; height: 0.6rem; border-radius: 50%; background: var(--muted); opacity: 0.55; }
+.run-dot:hover { transform: scale(1.3); text-decoration: none; }
+.run-dot.good { background: var(--good); opacity: 1; }
+.run-dot.bad { background: var(--bad); opacity: 1; }
+.run-dot.queued { background: var(--running); opacity: 0.5; }
+.run-dot.running { background: var(--running); opacity: 1; animation: dot-glow 1.6s ease-in-out infinite; }
+@keyframes dot-glow {
+  0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--running) 70%, transparent); filter: brightness(1); }
+  50% { box-shadow: 0 0 0 0.25rem color-mix(in srgb, var(--running) 0%, transparent), 0 0 0.5rem color-mix(in srgb, var(--running) 80%, transparent); filter: brightness(1.15); }
+}
+@media (prefers-reduced-motion: reduce) { .run-dot.running { animation: none; box-shadow: 0 0 0.35rem var(--running); } }
 .wf-item .slots { display: grid; grid-template-columns: repeat(3, 2rem); gap: 0.3rem; flex: none; }
 
 /* Right: runs. */
