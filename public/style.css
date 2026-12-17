@@ -343,10 +343,12 @@ html:not(.signed-in) #app > .boot { display: none; }
 .glow svg { animation: glyph-glow 450ms ease-out; }
 .btn.busy { pointer-events: none; }
 @media (prefers-reduced-motion: reduce) { .glow svg { animation: none; } }
-/* A workflow row's controls: bare icons, one size and colour, darker on hover; the on/off is a switch. */
-.row-icon { display: inline-grid; place-items: center; width: 1.75rem; height: 1.75rem; padding: 0; border: 0; border-radius: 6px; background: none; color: color-mix(in srgb, var(--text) 60%, var(--muted)); cursor: pointer; text-decoration: none; }
-.row-icon:hover { color: var(--text); }
-.row-icon .glyph svg { width: 18px; height: 18px; }
+/* A workflow row's controls: the on/off switch, and pill buttons cut like its track (same height,
+   round ends, sunken grey), so the four read as one set. */
+.row-icon { display: inline-grid; place-items: center; width: 28px; height: 20px; padding: 0; border: 0; border-radius: 999px; background: var(--border); box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.15); color: color-mix(in srgb, var(--text) 70%, var(--muted)); cursor: pointer; text-decoration: none; transition: background 0.15s; }
+.row-icon:hover { color: var(--text); background: color-mix(in srgb, var(--text) 12%, var(--border)); }
+.row-icon:active { background: color-mix(in srgb, var(--text) 20%, var(--border)); }
+.row-icon .glyph svg { width: 14px; height: 14px; stroke-width: 2; }
 .inline-icon { border: 0; padding: 0 0.15rem; margin-left: 0.3rem; background: none; color: inherit; cursor: pointer; vertical-align: -3px; border-radius: 4px; }
 .inline-icon .glyph svg { width: 15px; height: 15px; }
 .inline-icon:hover { color: var(--bad); }
@@ -582,7 +584,7 @@ main:has(> .home) { padding: 1rem 1.25rem 1.25rem; }
   50% { box-shadow: 0 0 0 0.25rem color-mix(in srgb, var(--running) 0%, transparent), 0 0 0.5rem color-mix(in srgb, var(--running) 80%, transparent); filter: brightness(1.15); }
 }
 @media (prefers-reduced-motion: reduce) { .run-dot.running { animation: none; box-shadow: 0 0 0.35rem var(--running); } }
-.wf-item .slots { display: grid; grid-template-columns: 36px 1.75rem 1.75rem 1.75rem; align-items: center; justify-items: center; gap: 0.35rem; flex: none; }
+.wf-item .slots { display: grid; grid-template-columns: 36px 28px 28px 28px; align-items: center; justify-items: center; gap: 7px; flex: none; }
 /* A workflow with several schedules: one line each, with its own settings and pause buttons. */
 .sched-lines { display: flex; flex-direction: column; margin-top: 0.2rem; }
 .sched-line { display: flex; justify-content: space-between; align-items: flex-start; gap: 0.75rem; min-width: 0; padding-top: 0.45rem; margin-top: 0.3rem; border-top: 1px dashed var(--border); }
