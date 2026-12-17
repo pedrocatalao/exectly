@@ -1353,14 +1353,23 @@ async function renderHome(seq, sel, force = false) {
     );
   };
 
-  // --- figures, for everything (they don't follow the selection) ---
+  // --- figures, for what's selected: every org, one org, or one repo ---
   const tilesSlot = h('div', { class: 'tiles-slot' });
   const upNext = h('div', { class: 'tile up-next' });
-  /** The next run due across every schedule, and how many runs are going right now. */
+  /** The organization and repo the figures are for (the workflow picked and the filters don't narrow them). */
+  const statsScope = () => {
+    const a = acctOf();
+    return { accountId: a ? a.id : null, repoId: sel.repo };
+  };
+  const inStatsScope = (accountId, repoId) => {
+    const sc = statsScope();
+    return (!sc.repoId || repoId === sc.repoId) && (!sc.accountId || accountId === sc.accountId);
+  };
+  /** The next run due among the selection's schedules, and how many of its runs are going right now. */
   let refreshedFor = null; // the overdue time a fresh read of the schedules was asked for
   const drawUpNext = () => {
     const now = Date.now();
-    const due = schedules.filter((x) => x.enabled && x.next_run_at).sort((a, b) => a.next_run_at - b.next_run_at);
+    const due = schedules.filter((x) => x.enabled && x.next_run_at && inStatsScope(x.account_id, x.repo_id)).sort((a, b) => a.next_run_at - b.next_run_at);
     const first = due[0];
     // The schedules were read when the page loaded. Once the first one's time has passed, the
     // server has moved it on: read them again, once per overdue time, and show "now" meanwhile.
@@ -1369,7 +1378,7 @@ async function renderHome(seq, sel, force = false) {
       home.reloadSchedules().catch(() => {});
     }
     let running = 0;
-    for (const repo of filters.shown) running += (dataFor.get(repo.id)?.runs || []).filter((r) => r.status !== 'completed').length;
+    for (const repo of filters.shown) if (inStatsScope(repo.account_id, repo.id)) running += (dataFor.get(repo.id)?.runs || []).filter((r) => r.status !== 'completed').length;
     const badge =
       running > 0 &&
       h(
@@ -1377,9 +1386,9 @@ async function renderHome(seq, sel, force = false) {
         {
           class: 'running-badge',
           type: 'button',
-          title: 'Show what’s running, in every repo',
+          title: sel.repo ? 'Show what’s running in this repo' : sel.org ? `Show what’s running in ${sel.org}` : 'Show what’s running, in every repo',
           onclick: () => {
-            location.hash = homeHref(norm({ ...sel, org: null, repo: null, wf: null, status: 'running' }));
+            location.hash = homeHref(norm({ ...sel, wf: null, status: 'running' }));
           },
         },
         h('i', { 'aria-hidden': 'true' }),
@@ -1397,16 +1406,22 @@ async function renderHome(seq, sel, force = false) {
     );
   };
   let statsSeq = 0;
+  let statsKey = null; // the scope the figures shown are for
+  let statsTimer = 0;
   const loadStats = async () => {
+    const { accountId, repoId } = statsScope();
+    const q = repoId ? `?repo_id=${repoId}` : accountId ? `?account_id=${accountId}` : '';
+    if (q === statsKey) return;
+    statsKey = q;
     const mine = ++statsSeq;
     const current = () => mine === statsSeq && alive();
     try {
-      const stats = await api('/stats');
+      const stats = await api('/stats' + q);
       if (!current()) return;
       const tiles = statTiles(stats, upNext);
       tilesSlot.replaceChildren(tiles);
       // GitHub's own cron figures need GitHub, so they come after.
-      api('/stats/github').then(({ github }) => current() && githubTurns(tiles, github), () => {});
+      api('/stats/github' + q).then(({ github }) => current() && githubTurns(tiles, github), () => {});
     } catch (e) {
       if (current() && e.message !== 'Signed out') toast(e.message, 'bad');
     }
@@ -1485,6 +1500,12 @@ async function renderHome(seq, sel, force = false) {
       const retagged = prev.tag !== sel.tag;
       drawWorkflows(scope || searched || retagged || prev.show !== sel.show);
       drawRuns(scope || searched || retagged || prev.status !== sel.status);
+      // The figures follow the org and repo; arrow keys can step through several, so they wait a moment.
+      if (prev.org !== sel.org || prev.repo !== sel.repo) {
+        drawUpNext();
+        clearTimeout(statsTimer);
+        statsTimer = setTimeout(loadStats, 250);
+      }
     },
     /** A schedule's modal opened: pick its workflow underneath, for when it closes. */
     reveal(s) {
@@ -1498,6 +1519,7 @@ async function renderHome(seq, sel, force = false) {
       const [{ schedules: list }, { runs }] = await Promise.all([api('/schedules'), api('/runs?limit=100')]);
       if (!alive()) return;
       takeSchedules(list, runs);
+      statsKey = null; // read the figures again
       loadStats();
       drawAll();
     },
@@ -2215,7 +2237,7 @@ function tile(k, v, s, tagEl) {
   return h('div', { class: 'tile' }, title, h('div', { class: 'v' }, v), h('div', { class: 's' }, s));
 }
 
-/** The figures for everything: runs and how many succeeded, what's up next (the home's own card), and the delays. */
+/** The figures for what's selected: runs and how many succeeded, what's up next (the home's own card), and the delays. */
 function statTiles(s, upNext) {
   const finished = (s.succeeded || 0) + (s.failed || 0);
   const tiles = h(
