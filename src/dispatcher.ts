@@ -16,6 +16,8 @@ export interface ScheduleRow {
   workflow_name: string;
   ref: string;
   inputs_json: string;
+  tags_json: string;
+  changed_inputs_json: string;
   cron: string;
   timezone: string;
   enabled: number;

@@ -11,7 +11,8 @@ import { HttpError, decodeBase64Utf8, encodeBase64Utf8, json, seal, unseal } fro
 import { type DestinationKind, KIND_LABEL, type NotifyChoice, canChange, postMessage, urlHint, validName, validNotify, validWebhook } from './notify.ts';
 import { type GhRun, toRun } from './live.ts';
 import { EditError, type WorkflowChange, applyChange } from './workflowEdit.ts';
-import { type FlowJob, dispatchInfo, flowJobs, listDispatchable, listWorkflows } from './workflows.ts';
+import { type FlowJob, type WorkflowInput, dispatchInfo, flowJobs, listDispatchable, listWorkflows } from './workflows.ts';
+import { changedInputs, parseJson, validTags } from './scheduleLabels.ts';
 
 const MAX_INPUTS = 25;
 
@@ -525,7 +526,9 @@ function toApi(s: ScheduleWithLast, access: Access) {
     workflow_path: s.workflow_path,
     workflow_name: s.workflow_name,
     ref: s.ref,
-    inputs: JSON.parse(s.inputs_json || '{}'),
+    inputs: parseJson(s.inputs_json, {}),
+    changed_inputs: parseJson(s.changed_inputs_json, []),
+    tags: parseJson(s.tags_json, []),
     cron: s.cron,
     timezone: s.timezone,
     description,
@@ -711,6 +714,7 @@ async function createSchedule(req: Request, env: Env, session: Session, access: 
   const ref = validRef(body.ref, repo.default_branch);
   const enabled = body.enabled !== false;
   const notify = body.notify !== undefined ? validNotify(body.notify) : [];
+  const tags = validTags(body.tags);
 
   const token = await installationToken(env, repo.installation_id);
   const workflow = (await listDispatchable(env, token, repo.id, repo.owner, repo.name)).find((w) => w.id === Number(body.workflow_id));
@@ -722,8 +726,8 @@ async function createSchedule(req: Request, env: Env, session: Session, access: 
   const next = enabled ? nextRun(parseCron(cron), timezone, now) : null;
   const row = await env.DB.prepare(
     `INSERT INTO schedules (account_id, repo_id, owner, repo, workflow_id, workflow_path, workflow_name, ref, inputs_json,
-                            cron, timezone, enabled, next_run_at, created_by, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+                            changed_inputs_json, tags_json, cron, timezone, enabled, next_run_at, created_by, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
   )
     .bind(
       repo.account_id,
@@ -735,6 +739,8 @@ async function createSchedule(req: Request, env: Env, session: Session, access: 
       workflow.name,
       ref,
       JSON.stringify(inputs),
+      JSON.stringify(changedInputs(inputs, workflow.inputs)),
+      JSON.stringify(tags),
       cron,
       timezone,
       enabled ? 1 : 0,
@@ -759,7 +765,14 @@ async function updateSchedule(req: Request, env: Env, access: Access, id: number
       ? validCron(body.cron ?? s.cron, body.timezone ?? s.timezone)
       : { cron: s.cron, timezone: s.timezone };
   const ref = body.ref !== undefined ? validRef(body.ref, s.ref) : s.ref;
-  const inputs = body.inputs !== undefined ? JSON.stringify(validInputs(body.inputs)) : s.inputs_json;
+  let inputs = s.inputs_json;
+  let changed = s.changed_inputs_json;
+  if (body.inputs !== undefined) {
+    const values = validInputs(body.inputs);
+    inputs = JSON.stringify(values);
+    changed = JSON.stringify(changedInputs(values, await workflowInputs(env, findRepo(access, s.repo_id), s.workflow_id)));
+  }
+  const tags = body.tags !== undefined ? JSON.stringify(validTags(body.tags)) : s.tags_json;
   const enabled = body.enabled !== undefined ? body.enabled === true : s.enabled === 1;
   if (body.notify !== undefined) await saveNotify(env, id, s.account_id, validNotify(body.notify));
 
@@ -770,16 +783,32 @@ async function updateSchedule(req: Request, env: Env, access: Access, id: number
 
   await env.DB.prepare(
     `UPDATE schedules SET cron = ?1, timezone = ?2, ref = ?3, inputs_json = ?4, enabled = ?5, next_run_at = ?6,
+            changed_inputs_json = ?11, tags_json = ?12,
             failure_streak = CASE WHEN ?7 THEN 0 ELSE failure_streak END,
             pause_kind = CASE WHEN ?8 THEN NULL WHEN ?6 IS NULL AND pause_kind IS NULL THEN 'user' ELSE pause_kind END,
             paused_reason = CASE WHEN ?8 THEN NULL ELSE paused_reason END,
             updated_at = ?9
       WHERE id = ?10`,
   )
-    .bind(cron, timezone, ref, inputs, enabled ? 1 : 0, next, resumed ? 1 : 0, enabled ? 1 : 0, now, id)
+    .bind(cron, timezone, ref, inputs, enabled ? 1 : 0, next, resumed ? 1 : 0, enabled ? 1 : 0, now, id, changed, tags)
     .run();
   if (next !== s.next_run_at) await armClock(env);
   return getSchedule(env, access, id);
+}
+
+/**
+ * A workflow's declared inputs, to tell which of a schedule's values differ
+ * from the defaults. Null when GitHub can't be asked or the workflow can't be
+ * dispatched any more: then every value set counts as changed.
+ */
+async function workflowInputs(env: Env, repo: RepoAccess, workflowId: number): Promise<Record<string, WorkflowInput> | null> {
+  try {
+    const token = await installationToken(env, repo.installation_id);
+    return (await listDispatchable(env, token, repo.id, repo.owner, repo.name)).find((w) => w.id === workflowId)?.inputs ?? null;
+  } catch (e) {
+    console.error('workflow inputs', e);
+    return null;
+  }
 }
 
 async function deleteSchedule(env: Env, access: Access, id: number): Promise<Response> {

@@ -3,6 +3,7 @@
 // which of started / succeeded / failed it posts.
 
 import type { Env } from './env.ts';
+import { detailLine, parseJson } from './scheduleLabels.ts';
 import { HttpError, unseal } from './util.ts';
 
 export type DestinationKind = 'slack' | 'gchat';
@@ -106,6 +107,8 @@ export interface RunNotice {
   url: string;
   /** Why the dispatch failed, when GitHub refused it (then there's no run). */
   error?: string | null;
+  /** The schedule's tags and changed inputs, on a line of their own (see detailLine). */
+  details?: string | null;
 }
 
 const MARK: Record<NotifyEvent, string> = { started: '▶️', succeeded: '✅', failed: '❌' };
@@ -129,7 +132,8 @@ export function formatNotice(kind: DestinationKind, n: RunNotice): string {
   const what = n.error ? `failed: ${esc(n.error)}` : n.event;
   const facts = [esc(n.repo), n.number ? `#${n.number}` : null, n.ref ? esc(n.ref) : null, n.seconds != null && n.event !== 'started' ? `ran ${duration(n.seconds)}` : null];
   const link = `<${n.url}|${n.error ? 'Open in Exectly' : 'Open run on GitHub'}>`;
-  return `${MARK[n.event]} *${esc(n.workflow)}* ${what}\n${facts.filter(Boolean).join(' · ')} · ${link}`;
+  const details = n.details ? `\n${esc(n.details)}` : '';
+  return `${MARK[n.event]} *${esc(n.workflow)}* ${what}\n${facts.filter(Boolean).join(' · ')} · ${link}${details}`;
 }
 
 export async function postMessage(kind: DestinationKind, url: string, text: string): Promise<void> {
@@ -154,13 +158,14 @@ export async function postMessage(kind: DestinationKind, url: string, text: stri
 export async function notifySchedules(env: Env, notices: { scheduleId: number; notice: RunNotice }[], limit = 10): Promise<number> {
   if (!notices.length || limit <= 0) return 0;
   const rows = await env.DB.prepare(
-    `SELECT n.schedule_id, n.on_started, n.on_succeeded, n.on_failed, d.id, d.kind, d.url_sealed
-       FROM schedule_notify n JOIN destinations d ON d.id = n.destination_id
+    `SELECT n.schedule_id, n.on_started, n.on_succeeded, n.on_failed, d.id, d.kind, d.url_sealed,
+            s.tags_json, s.inputs_json, s.changed_inputs_json
+       FROM schedule_notify n JOIN destinations d ON d.id = n.destination_id JOIN schedules s ON s.id = n.schedule_id
       WHERE n.schedule_id IN (SELECT value FROM json_each(?))
       ORDER BY n.schedule_id, d.id`,
   )
     .bind(JSON.stringify([...new Set(notices.map((n) => n.scheduleId))]))
-    .all<{ schedule_id: number; id: number; kind: DestinationKind; url_sealed: string } & Record<string, number>>();
+    .all<{ schedule_id: number; id: number; kind: DestinationKind; url_sealed: string; tags_json: string; inputs_json: string; changed_inputs_json: string } & Record<string, number>>();
   const posts = notices
     .flatMap(({ scheduleId, notice }) =>
       rows.results.filter((d) => d.schedule_id === scheduleId && d[EVENT_COLUMN[notice.event]] === 1).map((d) => ({ d, notice })),
@@ -169,7 +174,8 @@ export async function notifySchedules(env: Env, notices: { scheduleId: number; n
   // In order, so a run's "started" lands before its result.
   for (const { d, notice } of posts) {
     try {
-      await postMessage(d.kind, await unseal(env.SESSION_SECRET, d.url_sealed), formatNotice(d.kind, notice));
+      const details = detailLine(parseJson(d.tags_json, []), parseJson(d.inputs_json, {}), parseJson(d.changed_inputs_json, []));
+      await postMessage(d.kind, await unseal(env.SESSION_SECRET, d.url_sealed), formatNotice(d.kind, { ...notice, details }));
     } catch (e) {
       console.error(`notify destination ${d.id} failed`, e);
     }

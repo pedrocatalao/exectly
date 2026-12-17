@@ -330,7 +330,7 @@ function goQuietly(href) {
 /** What's selected, from the hash's query. */
 function selFrom(params) {
   const num = (k) => Number(params.get(k)) || null;
-  return { org: params.get('org') || null, repo: num('repo'), wf: num('wf'), show: params.get('show') === 'scheduled' ? 'scheduled' : '', status: params.get('status') || 'all', q: params.get('q') || '' };
+  return { org: params.get('org') || null, repo: num('repo'), wf: num('wf'), show: params.get('show') === 'scheduled' ? 'scheduled' : '', status: params.get('status') || 'all', q: params.get('q') || '', tag: params.get('tag') || '' };
 }
 
 function homeHref(sel) {
@@ -341,6 +341,7 @@ function homeHref(sel) {
   if (sel.show) q.set('show', sel.show);
   if (sel.status && sel.status !== 'all') q.set('status', sel.status);
   if (sel.q) q.set('q', sel.q);
+  if (sel.tag) q.set('tag', sel.tag);
   return '#/' + (q.size ? '?' + q : '');
 }
 
@@ -476,11 +477,15 @@ const ICONS = {
   run: '<path d="M8.5 5.5v13l10-6.5z"/>',
   power: '<path d="M12 3.5v8"/><path d="M7.05 6.8a7 7 0 1 0 9.9 0"/>',
   schedule: '<circle cx="12" cy="13.5" r="7"/><path d="M12 13.5v-3.5"/><path d="M10 3h4"/><path d="M12 3v3.5"/><path d="M18.2 7.3l1.3-1.3"/>',
+  // Another schedule for a workflow that has one.
+  'schedule-add': '<circle cx="10.5" cy="13.5" r="6.5"/><path d="M10.5 13.5v-3"/><path d="M8.5 3.5h4"/><path d="M10.5 3.5v3.5"/><path d="M19.5 14.5v6M16.5 17.5h6"/>',
+  tag: '<path d="M3.5 12.2V4.5a1 1 0 0 1 1-1h7.7l8.3 8.3a1.5 1.5 0 0 1 0 2.1l-6.1 6.1a1.5 1.5 0 0 1-2.1 0z"/><circle cx="8" cy="8" r="1.4"/>',
   // A bolt: make GitHub's late cron run on time.
   move: '<path d="M13 3v7h6l-8 11v-7H5l8-11z"/>',
   trash: '<path d="M4.5 7h15"/><path d="M9.5 7V4.5h5V7"/><path d="M6.5 7l1 12.5h9l1-12.5"/><path d="M10 11v5"/><path d="M14 11v5"/>',
   // A schedule's settings.
-  gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
+  // A cog in the same strokes as the other row icons.
+  gear: '<circle cx="12" cy="12" r="6.2"/><circle cx="12" cy="12" r="2.4"/><path d="M18.20 12.00L20.60 12.00M16.38 16.38L18.08 18.08M12.00 18.20L12.00 20.60M7.62 16.38L5.92 18.08M5.80 12.00L3.40 12.00M7.62 7.62L5.92 5.92M12.00 5.80L12.00 3.40M16.38 7.62L18.08 5.92"/>',
   search: '<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.4-4.4"/>',
   refresh: '<path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 5v6h-6"/>',
   close: '<path d="M6 6l12 12M18 6L6 18"/>',
@@ -627,7 +632,10 @@ async function renderHome(seq, sel, force = false) {
   let schedVersion = 0;
   const takeSchedules = (list, ours) => {
     schedules = list;
-    scheduleFor = new Map(list.map((s) => [s.workflow_id, s]));
+    // A workflow can have several schedules (say one per server, told apart by inputs or tags).
+    scheduleFor = new Map();
+    for (const s of list) scheduleFor.set(s.workflow_id, [...(scheduleFor.get(s.workflow_id) || []), s]);
+    state.schedules = list; // for the tags the schedule form suggests
     scheduleById = new Map(list.map((s) => [s.id, s]));
     // Exectly's record of each run it started, by GitHub run id: that's where the delay is.
     ourRun = new Map(ours.filter((r) => r.workflow_run_id).map((r) => [r.workflow_run_id, r]));
@@ -648,7 +656,7 @@ async function renderHome(seq, sel, force = false) {
   const norm = (x) => {
     const acct = x.org ? state.me.accounts.find((a) => a.login === x.org) : null;
     const repo = x.repo ? filters.shown.find((r) => r.id === x.repo && (!acct || r.account_id === acct.id)) : null;
-    return { org: acct ? acct.login : null, repo: repo ? repo.id : null, wf: x.wf || null, show: x.show || '', status: x.status || 'all', q: x.q || '' };
+    return { org: acct ? acct.login : null, repo: repo ? repo.id : null, wf: x.wf || null, show: x.show || '', status: x.status || 'all', q: x.q || '', tag: x.tag || '' };
   };
   sel = norm(sel);
   const acctOf = () => (sel.org ? state.me.accounts.find((a) => a.login === sel.org) : null);
@@ -679,7 +687,7 @@ async function renderHome(seq, sel, force = false) {
       const w = d.workflows.find((x) => x.id === id);
       if (w) return w.name;
     }
-    return scheduleFor.get(id)?.workflow_name || null;
+    return scheduleFor.get(id)?.[0].workflow_name || null;
   };
 
   // Narrow screens: the pane showing, and the one a click moves to.
@@ -935,12 +943,49 @@ async function renderHome(seq, sel, force = false) {
     } }, label, extra),
   );
   const setShow = (k) => {
-    if (sel.show === k) return;
-    sel = { ...sel, show: k };
+    if (sel.show === k && !sel.tag) return;
+    const hadTag = Boolean(sel.tag);
+    sel = { ...sel, show: k, tag: '' };
     home.sel = sel;
     history.replaceState(null, '', homeHref(sel));
     state.homeHref = homeHref(sel);
     drawWorkflows(true);
+    if (hadTag) drawRuns(true);
+  };
+  /** Show only the schedules with this tag ('' for all again), and the runs of their workflows. */
+  const setTag = (t) => {
+    if (t === sel.tag) return;
+    sel = { ...sel, tag: t };
+    home.sel = sel;
+    history.replaceState(null, '', homeHref(sel));
+    state.homeHref = homeHref(sel);
+    drawWorkflows(true);
+    drawRuns(true);
+  };
+  /** A tag on a schedule's line: a click shows only the schedules that have it, a second click all again. */
+  const tagLink = (t) =>
+    h('a', {
+      class: `stag${sameTag(t, sel.tag) ? ' on' : ''}`,
+      href: homeHref({ ...sel, tag: t }),
+      title: sameTag(t, sel.tag) ? 'Show every schedule again' : `Show only the schedules tagged “${t}”`,
+      onclick: (ev) => {
+        if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.button) return;
+        ev.preventDefault();
+        setTag(sameTag(t, sel.tag) ? '' : t);
+      },
+    }, t);
+  // The tag picked, next to All and Scheduled, with how many schedules have it; a click clears it.
+  const tagChip = h('a', { class: 'chip on tag-filter', href: '#/', onclick: (ev) => {
+    if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.button) return;
+    ev.preventDefault();
+    setTag('');
+  } });
+  const drawTagChip = (count) => {
+    tagChip.hidden = !sel.tag;
+    if (!sel.tag) return;
+    tagChip.href = homeHref({ ...sel, tag: '' });
+    tagChip.title = 'Show every schedule again';
+    tagChip.replaceChildren(icon('tag', 'glyph'), sel.tag, h('span', { class: 'count' }, String(count)), h('span', { class: 'x', 'aria-hidden': 'true' }, '×'));
   };
   const wfList = h('div', { class: 'wf-list' });
   const wfBody = h('div', {}, wfList);
@@ -948,7 +993,7 @@ async function renderHome(seq, sel, force = false) {
   const wfPane = h(
     'section',
     { class: 'pane wfs-pane', 'aria-label': 'Workflows' },
-    h('div', { class: 'pane-head' }, backTo('nav', 'Back to repositories'), h('div', { class: 'pane-title' }, h('span', { class: 'ttl' }, 'Workflows'), progress), h('div', { class: 'chips filters' }, showChips)),
+    h('div', { class: 'pane-head' }, backTo('nav', 'Back to repositories'), h('div', { class: 'pane-title' }, h('span', { class: 'ttl' }, 'Workflows'), progress), h('div', { class: 'chips filters' }, showChips, tagChip)),
     h('div', { class: 'pane-scroll' }, wfProblems, wfBody),
   );
   // Built items per repo, kept until its data, the schedules or the filter change,
@@ -956,43 +1001,57 @@ async function renderHome(seq, sel, force = false) {
   const built = new Map();
   const itemsOf = (repo) => {
     const data = dataFor.get(repo.id);
-    const key = `${sel.show}|${!sel.repo}|${schedVersion}`;
+    const key = `${sel.show}|${sel.tag}|${!sel.repo}|${schedVersion}`;
     const hit = built.get(repo.id);
     if (hit && hit.data === data && hit.key === key) return hit.items;
     const showRepo = !sel.repo;
-    const mine = schedules.filter((s) => s.repo_id === repo.id);
+    // With a tag picked, only the schedules that have it (and the workflows they're of).
+    const tagged = (s) => !sel.tag || (s.tags || []).some((t) => sameTag(t, sel.tag));
+    const mine = schedules.filter((s) => s.repo_id === repo.id && tagged(s));
+    const schedsOf = (id) => (scheduleFor.get(id) || []).filter(tagged);
     let items;
-    if (!data) items = mine.map((s) => scheduledItem(repo, s, 'loading…', showRepo));
+    if (!data) items = mine.map((s) => scheduledItem(repo, s, 'loading…', showRepo, tagLink));
     else {
       const known = new Set(data.workflows.map((w) => w.id));
-      const workflows = sel.show === 'scheduled' ? data.workflows.filter((w) => scheduleFor.has(w.id)) : data.workflows;
+      const workflows = sel.show === 'scheduled' || sel.tag ? data.workflows.filter((w) => schedsOf(w.id).length) : data.workflows;
       items = [
-        ...workflows.map((w) => workflowItem(repo, w, scheduleFor.get(w.id), showRepo, data.runs)),
+        ...workflows.map((w) => workflowItem(repo, w, schedsOf(w.id), showRepo, data.runs, tagLink)),
         // A schedule whose workflow GitHub no longer lists (deleted or renamed) stays reachable.
-        ...mine.filter((s) => !known.has(s.workflow_id)).map((s) => scheduledItem(repo, s, 'GitHub no longer lists this workflow', showRepo)),
+        ...mine.filter((s) => !known.has(s.workflow_id)).map((s) => scheduledItem(repo, s, 'GitHub no longer lists this workflow', showRepo, tagLink)),
       ];
     }
     for (const it of items) {
       const w = data?.workflows.find((x) => x.id === Number(it.dataset.wf));
-      const sc = scheduleFor.get(Number(it.dataset.wf));
-      it.dataset.find = [w?.name || sc?.workflow_name, repo.full_name, (w?.path || sc?.workflow_path || '').replace('.github/workflows/', '')].join(' ').toLowerCase();
+      const scs = it.dataset.key.startsWith('s-') ? mine.filter((s) => `s-${s.id}` === it.dataset.key) : schedsOf(Number(it.dataset.wf));
+      const sc = scs[0];
+      it.dataset.find = [
+        w?.name || sc?.workflow_name,
+        repo.full_name,
+        (w?.path || sc?.workflow_path || '').replace('.github/workflows/', ''),
+        // Its schedules' tags and inputs, so "prod" or "eu-2" finds them.
+        ...scs.flatMap((x) => [...(x.tags || []), ...inputPairs(x)]),
+      ]
+        .join(' ')
+        .toLowerCase();
       // When it last ran, for the order: GitHub's latest run, or before GitHub answers, Exectly's last dispatch.
-      it.dataset.last = String((w ? w.last_run?.created_at : sc?.last_run?.dispatched_at) || 0);
+      it.dataset.last = String((w ? w.last_run?.created_at : Math.max(0, ...scs.map((x) => x.last_run?.dispatched_at || 0))) || 0);
     }
     built.set(repo.id, { data, key, items });
     return items;
   };
   const drawWorkflows = (animate = false) => {
     for (const c of showChips) {
-      c.classList.toggle('on', c.dataset.show === sel.show);
-      c.href = homeHref({ ...sel, show: c.dataset.show });
+      c.classList.toggle('on', !sel.tag && c.dataset.show === sel.show);
+      c.href = homeHref({ ...sel, show: c.dataset.show, tag: '' });
     }
     const repos = shownRepos();
-    scheduledCount.textContent = String(schedules.filter((s) => repos.some((r) => r.id === s.repo_id)).length);
+    const inRepos = schedules.filter((s) => repos.some((r) => r.id === s.repo_id));
+    scheduledCount.textContent = String(inRepos.length);
+    drawTagChip(inRepos.filter((s) => (s.tags || []).some((t) => sameTag(t, sel.tag))).length);
     const shownErrors = repos.filter((r) => errors.has(r.id));
     wfProblems.replaceChildren(shownErrors.length ? h('div', { class: 'banner warn' }, `Could not read ${shownErrors.length} ${shownErrors.length === 1 ? 'repository' : 'repositories'}: ${errors.get(shownErrors[0].id)}`) : '');
     if (!repos.length) {
-      matchedWfs = needle() ? new Set() : null;
+      matchedWfs = needle() || sel.tag ? new Set() : null;
       autoPick([]);
       return wfBody.replaceChildren(noReposCard(allInOrg()));
     }
@@ -1001,13 +1060,13 @@ async function renderHome(seq, sel, force = false) {
       .flatMap(itemsOf)
       .filter(itemMatches)
       .sort((a, b) => Number(b.dataset.last) - Number(a.dataset.last));
-    matchedWfs = needle() ? new Set(items.map((it) => Number(it.dataset.wf))) : null;
+    matchedWfs = needle() || sel.tag ? new Set(items.map((it) => Number(it.dataset.wf))) : null;
     for (const it of items) it.classList.toggle('on', Number(it.dataset.wf) === sel.wf);
     autoPick(items);
     if (!items.length) {
       wfList.replaceChildren();
       return wfBody.replaceChildren(
-        h('p', { class: 'muted pane-empty' }, needle() ? `No workflows match “${sel.q.trim()}”.` : progress.busy ? 'Loading workflows…' : sel.show === 'scheduled' ? ['Nothing is scheduled here yet. Click ', h('strong', {}, 'Schedule'), ' next to a workflow under ', h('a', { href: homeHref({ ...sel, show: '' }) }, 'All'), '.'] : 'No workflows here.'),
+        h('p', { class: 'muted pane-empty' }, needle() ? `No workflows match “${sel.q.trim()}”.` : sel.tag ? `No schedule here is tagged “${sel.tag}”.` : progress.busy ? 'Loading workflows…' : sel.show === 'scheduled' ? ['Nothing is scheduled here yet. Click ', h('strong', {}, 'Schedule'), ' next to a workflow under ', h('a', { href: homeHref({ ...sel, show: '' }) }, 'All'), '.'] : 'No workflows here.'),
       );
     }
     if (!wfBody.contains(wfList)) {
@@ -1423,8 +1482,9 @@ async function renderHome(seq, sel, force = false) {
       const scope = prev.org !== sel.org || prev.repo !== sel.repo || prev.wf !== sel.wf;
       const searched = prev.q !== sel.q;
       drawNav(prev.org !== sel.org);
-      drawWorkflows(scope || searched || prev.show !== sel.show);
-      drawRuns(scope || searched || prev.status !== sel.status);
+      const retagged = prev.tag !== sel.tag;
+      drawWorkflows(scope || searched || retagged || prev.show !== sel.show);
+      drawRuns(scope || searched || retagged || prev.status !== sel.status);
     },
     /** A schedule's modal opened: pick its workflow underneath, for when it closes. */
     reveal(s) {
@@ -1470,72 +1530,84 @@ async function renderHome(seq, sel, force = false) {
 }
 
 /** A workflow in the middle pane: its name and buttons, then its repo, file and schedule, and its last run. */
-function wfItem({ key, wf }, title, buttons, info, last) {
+function wfItem({ key, wf }, title, buttons, info, last, lines = null) {
   return h(
     'div',
     { class: 'wf-item', 'data-key': key, 'data-wf': wf, tabindex: '0' },
     h('div', { class: 'wf-top' }, h('div', { class: 'wf-title' }, title), buttons),
     h('div', { class: 'wf-bot' }, h('div', { class: 'wf-info' }, info), h('div', { class: 'wf-last' }, last)),
+    lines,
   );
 }
 
-/** A workflow's buttons in three fixed places, so each kind lines up down the list:
- * the schedule's settings, then schedule (or pause/resume), then run, against the right edge. */
-function itemButtons(...slots) {
-  if (!slots.some(Boolean)) return null;
-  return h('div', { class: 'slots' }, slots.map((b) => b || h('span')));
+/** A workflow's controls in four fixed places, so each kind lines up down the list: the on/off
+ * switch, settings, schedule (another one, once it has one), then run, against the right edge.
+ * A row without one keeps its place empty. */
+function itemButtons(onOff, settings, schedule, run) {
+  const slots = [onOff, settings, schedule, run];
+  return slots.some(Boolean) ? h('div', { class: 'slots' }, slots.map((b) => b || h('span'))) : null;
 }
 
 function gearLink(s) {
-  return h('a', { class: 'btn icon-btn', href: `#/s/${s.id}`, 'aria-label': 'Schedule settings', title: 'This schedule: settings, runs and delays' }, icon('gear', 'glyph'));
+  return h('a', { class: 'row-icon', href: `#/s/${s.id}`, 'aria-label': 'Schedule settings', title: 'This schedule: settings, runs and delays' }, icon('gear', 'glyph'));
 }
 
-function workflowItem(repo, w, sched, showRepo, runs = []) {
+function workflowItem(repo, w, scheds, showRepo, runs = [], tagLink = null) {
   // Readable files in .github/workflows that this person can push to.
   const canEdit = repo.can_write && w.state === 'active' && w.path.startsWith('.github/workflows/') && w.events.length > 0;
   // Without workflow_dispatch, Run now and Schedule add it first (see withDispatch).
   const canRun = repo.can_write && w.state === 'active' && (w.dispatchable || canEdit);
   const ghCron = w.crons.length ? w.crons[0] : null;
   const file = w.path.replace('.github/workflows/', '');
-  const first = sched
-    ? enabledButton(sched)
-    : canRun &&
-      h('a', {
-        class: `btn icon-btn ${ghCron ? 'move' : 'schedule'}`,
-        'aria-label': ghCron ? 'Move GitHub’s cron to Exectly' : 'Schedule',
-        href: newScheduleHref(repo, w, ghCron),
-        onclick: (ev) => {
-          if (w.dispatchable) return;
-          ev.preventDefault();
-          withDispatch(repo, w, 'Schedule', () => (location.hash = newScheduleHref(repo, w, ghCron)));
-        },
-        title: ghCron ? `Move GitHub’s cron to Exectly: schedule it here, prefilled with ${ghCron} (UTC)` : 'Schedule it',
-      }, icon(ghCron ? 'move' : 'schedule', 'glyph'));
-  const run = canRun && h('button', { class: 'btn icon-btn', type: 'button', 'aria-label': 'Run now', title: 'Run now, on a branch you pick', onclick: () => withDispatch(repo, w, 'Run now', (wf) => openRunDialog(repo, wf)) }, icon('run', 'glyph'));
+  const sched = scheds.length === 1 ? scheds[0] : null;
+  const many = scheds.length > 1;
+  // Its first schedule can move GitHub's cron over; later ones start from scratch.
+  const move = ghCron && !scheds.length;
+  const add =
+    canRun &&
+    h('a', {
+      class: 'row-icon',
+      'aria-label': move ? 'Move GitHub’s cron to Exectly' : scheds.length ? 'Add another schedule' : 'Schedule',
+      href: newScheduleHref(repo, w, move ? ghCron : null),
+      onclick: (ev) => {
+        if (w.dispatchable) return;
+        ev.preventDefault();
+        withDispatch(repo, w, 'Schedule', () => (location.hash = newScheduleHref(repo, w, move ? ghCron : null)));
+      },
+      title: move ? `Move GitHub’s cron to Exectly: schedule it here, prefilled with ${ghCron} (UTC)` : scheds.length ? 'Add another schedule for this workflow, say with other inputs' : 'Schedule it',
+    }, icon(move ? 'move' : scheds.length ? 'schedule-add' : 'schedule', 'glyph'));
+  const run = canRun && h('button', { class: 'row-icon', type: 'button', 'aria-label': 'Run now', title: 'Run now, on a branch you pick', onclick: () => withDispatch(repo, w, 'Run now', (wf) => openRunDialog(repo, wf)) }, icon('run', 'glyph'));
+  const removeCron = canEdit && w.dispatchable && (() => openEditDialog(repo, w, 'remove_schedule'));
+  const where = h(
+    'span',
+    { class: 'sub' },
+    showRepo && [h('a', { class: 'repo-link', href: `https://github.com/${repo.full_name}/actions`, target: '_blank', rel: 'noopener' }, repo.full_name), ' · '],
+    h('a', { class: 'repo-link', href: workflowsHref(repo, w), target: '_blank', rel: 'noopener', title: 'Open on GitHub' }, file),
+  );
   return wfItem(
     { key: `w-${w.id}`, wf: w.id },
     [h('span', { class: 'name', title: w.name }, w.name), w.state !== 'active' && pill('muted', w.state.replace(/_/g, ' '))],
-    itemButtons(sched && gearLink(sched), first, run),
-    [
-      h(
-        'span',
-        { class: 'sub' },
-        showRepo && [h('a', { class: 'repo-link', href: `https://github.com/${repo.full_name}/actions`, target: '_blank', rel: 'noopener' }, repo.full_name), ' · '],
-        h('a', { class: 'repo-link', href: workflowsHref(repo, w), target: '_blank', rel: 'noopener', title: 'Open on GitHub' }, file),
-      ),
-      scheduleCell(w, sched, canRun, canEdit && w.dispatchable && (() => openEditDialog(repo, w, 'remove_schedule'))),
-    ],
+    itemButtons(sched && enabledSwitch(sched), sched && gearLink(sched), add, run),
+    // With several schedules, each gets a line of its own below; GitHub's cron warning goes on the first.
+    [where, !many && scheduleCell(w, sched, canRun, removeCron, tagLink)],
     [runDots(lastRuns(w, runs)), w.last_run && h('span', { class: 'sub' }, when(w.last_run.created_at), ` · ${eventLabel(w.last_run.event)}`)],
+    many &&
+      h(
+        'div',
+        { class: 'sched-lines' },
+        scheds.map((s, i) =>
+          h('div', { class: 'sched-line' }, h('div', { class: 'wf-info' }, scheduleCell(i === 0 ? w : null, s, canRun, i === 0 && removeCron, tagLink)), itemButtons(enabledSwitch(s), gearLink(s), null, null)),
+        ),
+      ),
   );
 }
 
-/** A schedule shown before (or without) its workflow's details from GitHub. */
-function scheduledItem(repo, s, why, showRepo) {
+function scheduledItem(repo, s, why, showRepo, tagLink = null) {
   return wfItem(
     { key: `s-${s.id}`, wf: s.workflow_id },
     h('span', { class: 'name', title: s.workflow_name }, s.workflow_name),
-    itemButtons(gearLink(s), enabledButton(s), null),
-    [h('span', { class: 'sub' }, showRepo ? `${repo.full_name} · ${why}` : why), scheduleCell(null, s, false)],
+    itemButtons(enabledSwitch(s), gearLink(s), null, null),
+    [h('span', { class: 'sub' }, showRepo ? `${repo.full_name} · ${why}` : why), scheduleCell(null, s, false, null, tagLink)],
     runPill(s.last_run),
   );
 }
@@ -2252,13 +2324,12 @@ function githubTurns(tiles, g) {
   ]);
 }
 
-/** Exectly's schedule on or off: a power button, green when on, red when off. */
 /** How long an icon button's symbol glows after a click (see .glow in style.css). */
 const GLOW_MS = 450;
 
 // Icon buttons' symbols glow and fade when clicked.
 document.addEventListener('click', (e) => {
-  const b = e.target.closest?.('.btn.icon-btn, .inline-icon');
+  const b = e.target.closest?.('.btn.icon-btn, .inline-icon, .row-icon');
   if (!b || b.disabled) return;
   b.classList.remove('glow');
   void b.offsetWidth; // restart the animation on a quick second click
@@ -2266,35 +2337,32 @@ document.addEventListener('click', (e) => {
   setTimeout(() => b.classList.remove('glow'), GLOW_MS);
 });
 
-function enabledButton(s) {
-  const btn = h(
-    'button',
-    {
-      class: 'btn icon-btn power',
-      type: 'button',
-      'aria-pressed': String(s.enabled),
-      'aria-label': s.enabled ? 'Schedule on: pause it' : 'Schedule off: resume it',
-      disabled: !s.can_write,
-      title: s.can_write ? (s.enabled ? 'On: click to pause this schedule' : 'Off: click to resume this schedule') : 'You need write access',
-    },
-    icon('power', 'glyph'),
-  );
-  btn.addEventListener('click', async () => {
-    const enabled = !s.enabled;
-    btn.classList.add('busy');
-    btn.setAttribute('aria-pressed', String(enabled)); // the icon's colour answers right away
+/** Exectly's schedule on or off: a switch, green when on. */
+function enabledSwitch(s) {
+  const box = h('input', {
+    type: 'checkbox',
+    role: 'switch',
+    class: 'row-switch',
+    checked: s.enabled,
+    disabled: !s.can_write,
+    'aria-label': s.enabled ? 'Schedule on: pause it' : 'Schedule off: resume it',
+    title: s.can_write ? (s.enabled ? 'On: click to pause this schedule' : 'Off: click to resume this schedule') : 'You need write access',
+  });
+  box.addEventListener('change', async () => {
+    const enabled = box.checked; // the knob answers right away
+    box.disabled = true;
     try {
-      // The page redraws after, so it waits for the click's glow to finish.
-      await Promise.all([api(`/schedules/${s.id}`, { method: 'PATCH', body: { enabled } }), new Promise((r) => setTimeout(r, GLOW_MS))]);
+      // The page redraws after, so it waits for the knob to finish sliding.
+      await Promise.all([api(`/schedules/${s.id}`, { method: 'PATCH', body: { enabled } }), new Promise((r) => setTimeout(r, 200))]);
       toast(enabled ? 'Resumed' : 'Paused');
       scheduleChanged();
     } catch (e) {
-      btn.setAttribute('aria-pressed', String(s.enabled));
-      btn.classList.remove('busy');
+      box.checked = s.enabled;
+      box.disabled = false;
       toast(e.message, 'bad');
     }
   });
-  return btn;
+  return box;
 }
 
 /** A delay, in the warning colour once it's a minute or more. */
@@ -2814,8 +2882,33 @@ function noReposCard(all) {
     : h('div', { class: 'card empty' }, h('p', { class: 'muted' }, 'No repositories here yet.'), h('a', { class: 'btn primary', href: state.me.install_url, target: '_blank', rel: 'noopener' }, 'Add repositories'));
 }
 
+/** Tags are one tag whatever their case. */
+const sameTag = (a, b) => Boolean(a) && Boolean(b) && a.toLowerCase() === b.toLowerCase();
+
+/** `name: value` for each input the schedule sets to something other than the workflow's default (the server works out which). */
+function inputPairs(s) {
+  const values = s.inputs || {};
+  return (s.changed_inputs || [])
+    .filter((k) => k in values)
+    .map((k) => {
+      const v = String(values[k]).replace(/\s+/g, ' ').trim();
+      return `${k}: ${v.length > 40 ? `${v.slice(0, 39)}…` : v}`;
+    });
+}
+
+/**
+ * What tells a schedule apart from the workflow's others: its tags, or without
+ * any, the inputs it changes. `tagLink(tag)` makes a tag clickable.
+ */
+function scheduleLabel(s, tagLink = null) {
+  const tags = s.tags || [];
+  if (tags.length) return h('span', { class: 'sched-tags' }, tags.map((t) => (tagLink ? tagLink(t) : h('span', { class: 'stag' }, t))));
+  const pairs = inputPairs(s);
+  return pairs.length ? h('span', { class: 'sched-tags' }, pairs.map((p) => h('span', { class: 'stag input', title: p }, p))) : null;
+}
+
 /** What the Schedule column says: Exectly's schedule, GitHub's own cron, or nothing. */
-function scheduleCell(w, sched, canRun, removeCron) {
+function scheduleCell(w, sched, canRun, removeCron, tagLink = null) {
   if (sched)
     return h(
       'div',
@@ -2825,6 +2918,7 @@ function scheduleCell(w, sched, canRun, removeCron) {
         {},
         h('a', { class: 'sched-link', href: `#/s/${sched.id}`, title: `${sched.description} · ${sched.cron} · ${sched.timezone}` }, sched.description),
         h('span', { class: 'sub' }, sched.enabled ? ['next ', when(sched.next_run_at, sched.timezone)] : sched.paused_reason || 'paused'),
+        scheduleLabel(sched, tagLink),
         w?.crons.length > 0 &&
           h(
             'span',
@@ -3272,8 +3366,10 @@ function scheduleForm({ schedule, account, prefill = {}, fixed = false, onCancel
   tzSel.addEventListener('change', updatePreview);
   updatePreview();
 
-  const notify = notifyPicker(() => (editing ? schedule.account_id : Number(accountSel.value)), schedule?.notify);
+  const accountId = () => (editing ? schedule.account_id : Number(accountSel.value));
+  const notify = notifyPicker(accountId, schedule?.notify);
   accountSel.addEventListener('change', notify.redraw);
+  const tags = tagsField(schedule?.tags || [], accountId);
 
   const enabledBox = h('input', { type: 'checkbox', role: 'switch', checked: true });
   const removeCronBox = !editing && prefill.cron ? h('input', { type: 'checkbox', role: 'switch', checked: true }) : null;
@@ -3286,7 +3382,7 @@ function scheduleForm({ schedule, account, prefill = {}, fixed = false, onCancel
         ev.preventDefault();
         errorBox.textContent = '';
         submit.disabled = true;
-        const body = { ref: refInput.value, inputs: collectInputs(inputsBox), cron: cronInput.value, timezone: tzSel.value, notify: notify.value() };
+        const body = { ref: refInput.value, inputs: collectInputs(inputsBox), cron: cronInput.value, timezone: tzSel.value, tags: tags.value(), notify: notify.value() };
         try {
           if (editing) {
             await api(`/schedules/${schedule.id}`, { method: 'PATCH', body });
@@ -3331,6 +3427,7 @@ function scheduleForm({ schedule, account, prefill = {}, fixed = false, onCancel
     h('div', { class: 'chips' }, presets.map(([label, expr]) => h('button', { type: 'button', class: 'chip', onclick: () => ((cronInput.value = expr), updatePreview()) }, label))),
     h('div', { style: 'height:0.75rem' }),
     preview,
+    h('div', { class: 'field' }, h('span', {}, 'Tags'), tags.box, h('small', {}, `Up to ${MAX_TAGS}, to tell this schedule apart: they show on its line in the list and in its notifications, and clicking one shows only the schedules that have it.`)),
     notify.box,
     h('label', { class: 'field' }, h('span', {}, 'Branch'), refInput, h('small', {}, 'The workflow runs from this branch.')),
     inputsBox,
@@ -3354,6 +3451,69 @@ function scheduleForm({ schedule, account, prefill = {}, fixed = false, onCancel
     }
   }
   return form;
+}
+
+const MAX_TAGS = 5;
+const MAX_TAG_LENGTH = 24;
+
+/**
+ * A schedule's tags, as chips: Enter or a comma adds what's typed, Backspace
+ * in the empty box takes the last one off. It suggests the tags the account's
+ * other schedules use, so `prod` doesn't turn into `production` next time.
+ */
+function tagsField(initial, accountId) {
+  let tags = [...initial];
+  const list = h('datalist', { id: `tags-${Math.random().toString(36).slice(2)}` });
+  const input = h('input', { type: 'text', class: 'tags-input', maxlength: MAX_TAG_LENGTH, list: list.id, autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Add a tag' });
+  const chips = h('span', { class: 'tags-chips' });
+  const box = h('div', { class: 'tags-field', onclick: (ev) => ev.target === box && input.focus() }, chips, input, list);
+  const known = () => {
+    const seen = new Map();
+    for (const s of state.schedules || []) if (s.account_id === accountId()) for (const t of s.tags || []) if (!seen.has(t.toLowerCase())) seen.set(t.toLowerCase(), t);
+    return [...seen.values()].sort((a, b) => a.localeCompare(b));
+  };
+  const draw = () => {
+    chips.replaceChildren(
+      ...tags.map((t, i) =>
+        h('span', { class: 'stag' }, t, h('button', { type: 'button', class: 'stag-x', 'aria-label': `Remove the tag ${t}`, title: 'Remove', onclick: () => ((tags = tags.filter((_, j) => j !== i)), draw(), input.focus()) }, '×')),
+      ),
+    );
+    const full = tags.length >= MAX_TAGS;
+    input.hidden = full;
+    input.placeholder = tags.length ? '' : 'prod, eu-1, nightly…';
+    list.replaceChildren(...known().filter((t) => !tags.some((x) => sameTag(x, t))).map((t) => h('option', { value: t })));
+  };
+  const add = () => {
+    const raw = input.value.replace(/,/g, ' ').trim().replace(/\s+/g, ' ');
+    input.value = '';
+    if (!raw || tags.length >= MAX_TAGS || tags.some((t) => sameTag(t, raw))) return draw();
+    // A tag the account already uses keeps its spelling.
+    tags.push(known().find((t) => sameTag(t, raw)) || raw.slice(0, MAX_TAG_LENGTH));
+    draw();
+  };
+  input.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Enter' || ev.key === ',') {
+      ev.preventDefault(); // Enter would send the form
+      add();
+    } else if (ev.key === 'Backspace' && !input.value && tags.length) {
+      tags.pop();
+      draw();
+    }
+  });
+  // Picking a suggestion fills the box without a key: take it right away.
+  input.addEventListener('input', (ev) => {
+    if (ev.inputType === 'insertReplacementText' || (!ev.inputType && known().some((t) => t === input.value))) add();
+  });
+  input.addEventListener('blur', () => input.value.trim() && add());
+  draw();
+  return {
+    box,
+    /** The tags, with anything still typed. */
+    value: () => {
+      if (input.value.trim()) add();
+      return tags;
+    },
+  };
 }
 
 function inputField(name, spec, value) {
@@ -3445,6 +3605,7 @@ function scheduleView(s, runs, github, dialog) {
         ),
         h('h1', {}, s.workflow_name),
         h('div', { class: 'muted' }, h('code', {}, s.workflow_path), ' on ', h('code', {}, s.ref)),
+        scheduleLabel(s, (t) => h('a', { class: 'stag', href: homeHref({ org: s.account, tag: t }), title: `Show the schedules tagged “${t}”` }, t)),
       ),
       actions,
     ),
