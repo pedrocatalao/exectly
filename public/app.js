@@ -2837,7 +2837,7 @@ function runState(r) {
   return ['queued', (r.status || 'queued').replace(/_/g, ' ')];
 }
 
-/** The last runs as a row of short bars, oldest to newest: green, red, grey, and a glowing yellow while one runs. */
+/** The last runs as a row of dots, oldest to newest: green, red, grey, and a glowing yellow while one runs. */
 function runDots(list) {
   if (!list.length) return pill('muted', 'never run');
   return h(
