@@ -569,11 +569,12 @@ main:has(> .home) { padding: 1rem 1.25rem 1.25rem; }
 .wf-last { flex: none; text-align: right; font-size: 0.8rem; }
 .wf-last .sub { display: block; color: var(--muted); margin-top: 0.15rem; white-space: nowrap; }
 /* A workflow's last runs, oldest to newest: one dot each. The one running glows. */
-.run-dots { display: inline-flex; align-items: center; gap: 0.3rem; padding: 0.2rem 0; }
-.run-dot { width: 0.6rem; height: 0.6rem; border-radius: 50%; background: var(--muted); opacity: 0.55; }
-.run-dot:hover { transform: scale(1.3); text-decoration: none; }
-.run-dot.good { background: var(--good); opacity: 1; }
-.run-dot.bad { background: var(--bad); opacity: 1; }
+/* The last runs as short bars, oldest to newest. */
+.run-dots { display: inline-flex; align-items: center; gap: 2px; padding: 0.2rem 0; }
+.run-dot { width: 16px; height: 6px; border-radius: 1.5px; background: var(--muted); opacity: 0.55; }
+.run-dot:hover { filter: brightness(1.2); text-decoration: none; }
+.run-dot.good { background: #22a06b; opacity: 1; }
+.run-dot.bad { background: #e5484d; opacity: 1; }
 .run-dot.queued { background: var(--running); opacity: 0.5; }
 .run-dot.running { background: var(--running); opacity: 1; animation: dot-glow 1.6s ease-in-out infinite; }
 @keyframes dot-glow {

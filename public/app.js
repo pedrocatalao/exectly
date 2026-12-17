@@ -477,8 +477,8 @@ const ICONS = {
   run: '<path d="M8.5 5.5v13l10-6.5z"/>',
   power: '<path d="M12 3.5v8"/><path d="M7.05 6.8a7 7 0 1 0 9.9 0"/>',
   schedule: '<circle cx="12" cy="13.5" r="7"/><path d="M12 13.5v-3.5"/><path d="M10 3h4"/><path d="M12 3v3.5"/><path d="M18.2 7.3l1.3-1.3"/>',
-  // Another schedule for a workflow that has one.
-  'schedule-add': '<circle cx="10.5" cy="13.5" r="6.5"/><path d="M10.5 13.5v-3"/><path d="M8.5 3.5h4"/><path d="M10.5 3.5v3.5"/><path d="M19.5 14.5v6M16.5 17.5h6"/>',
+  // Another schedule for a workflow that has one: the schedule stopwatch with a plus in place of its hand.
+  'schedule-add': '<circle cx="12" cy="13.5" r="7"/><path d="M12 10.5v6M9 13.5h6"/><path d="M10 3h4"/><path d="M12 3v3.5"/><path d="M18.2 7.3l1.3-1.3"/>',
   tag: '<path d="M3.5 12.2V4.5a1 1 0 0 1 1-1h7.7l8.3 8.3a1.5 1.5 0 0 1 0 2.1l-6.1 6.1a1.5 1.5 0 0 1-2.1 0z"/><circle cx="8" cy="8" r="1.4"/>',
   // A bolt: make GitHub's late cron run on time.
   move: '<path d="M13 3v7h6l-8 11v-7H5l8-11z"/>',
@@ -2837,7 +2837,7 @@ function runState(r) {
   return ['queued', (r.status || 'queued').replace(/_/g, ' ')];
 }
 
-/** The last runs as a row of dots, oldest to newest: green, red, grey, and a glowing yellow while one runs. */
+/** The last runs as a row of short bars, oldest to newest: green, red, grey, and a glowing yellow while one runs. */
 function runDots(list) {
   if (!list.length) return pill('muted', 'never run');
   return h(
