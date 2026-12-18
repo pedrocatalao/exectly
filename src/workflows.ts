@@ -7,6 +7,7 @@ import { parse } from 'yaml';
 import type { Env } from './env.ts';
 import { GitHubError, gh } from './github.ts';
 import { decodeBase64Utf8 } from './util.ts';
+import { isValidTimeZone } from './cron.ts';
 
 export interface WorkflowInput {
   description: string;
@@ -19,8 +20,20 @@ export interface WorkflowInput {
 export interface Triggers {
   /** Event names under `on:`, e.g. push, schedule, workflow_dispatch. */
   events: string[];
-  /** The `on: schedule` cron expressions, if any (GitHub's own, in UTC). */
-  crons: string[];
+  /** The `on: schedule` crons, if any, each in the time zone GitHub runs it in. */
+  crons: GhCron[];
+}
+
+/** A cron under `on: schedule`, with its `timezone:` (GitHub runs it in UTC without one). */
+export interface GhCron {
+  cron: string;
+  timezone: string;
+}
+
+/** Crons as stored or cached: bare strings from before time zones were read are UTC. */
+export function ghCrons(raw: unknown): GhCron[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((c) => (typeof c === 'string' ? [{ cron: c, timezone: 'UTC' }] : c && typeof c.cron === 'string' ? [{ cron: c.cron, timezone: typeof c.timezone === 'string' ? c.timezone : 'UTC' }] : []));
 }
 
 export interface DispatchInfo extends Triggers {
@@ -65,11 +78,12 @@ export function dispatchInfo(yamlText: string): DispatchInfo {
   const config = on && typeof on === 'object' && !Array.isArray(on) ? (on as Record<string, unknown>) : {};
   const dispatchable = events.includes('workflow_dispatch');
 
-  const crons: string[] = [];
+  const crons: GhCron[] = [];
   if (Array.isArray(config.schedule)) {
     for (const s of config.schedule) {
-      const c = s && typeof s === 'object' ? (s as Record<string, unknown>).cron : undefined;
-      if (typeof c === 'string') crons.push(c);
+      const o = s && typeof s === 'object' ? (s as Record<string, unknown>) : {};
+      const tz = typeof o.timezone === 'string' ? o.timezone.trim() : '';
+      if (typeof o.cron === 'string') crons.push({ cron: o.cron, timezone: tz && isValidTimeZone(tz) ? tz : 'UTC' });
     }
   }
 
@@ -116,6 +130,9 @@ interface CacheRow {
 
 /** Files parsed per request at most; the rest are picked up on the next load. */
 const MAX_PARSE = 30;
+/** Stored triggers start with this; files stored before it (crons without their time zones) are read again. */
+const TRIGGERS_V = '{"v":2,';
+const triggersJson = (info: DispatchInfo) => JSON.stringify({ v: 2, events: info.events, crons: info.crons });
 
 /** All workflows of a repo, as on its default branch. */
 export async function listWorkflows(env: Env, token: string, repoId: number, owner: string, repo: string): Promise<RepoWorkflow[]> {
@@ -139,7 +156,7 @@ export async function listWorkflows(env: Env, token: string, repoId: number, own
     .filter((w) => shaByPath.has(w.path))
     .filter((w) => {
       const c = cache.get(w.path);
-      return !c || c.sha !== shaByPath.get(w.path) || c.triggers_json === null;
+      return !c || c.sha !== shaByPath.get(w.path) || !c.triggers_json?.startsWith(TRIGGERS_V);
     })
     .slice(0, MAX_PARSE);
   const parsed = await Promise.all(
@@ -162,7 +179,7 @@ export async function listWorkflows(env: Env, token: string, repoId: number, own
           p.sha,
           p.info.dispatchable ? 1 : 0,
           JSON.stringify(p.info.inputs),
-          JSON.stringify({ events: p.info.events, crons: p.info.crons }),
+          triggersJson(p.info),
         ),
       ),
     );
@@ -172,7 +189,7 @@ export async function listWorkflows(env: Env, token: string, repoId: number, own
         sha: p.sha,
         dispatchable: p.info.dispatchable ? 1 : 0,
         inputs_json: JSON.stringify(p.info.inputs),
-        triggers_json: JSON.stringify({ events: p.info.events, crons: p.info.crons }),
+        triggers_json: triggersJson(p.info),
       });
     }
   }
@@ -181,7 +198,8 @@ export async function listWorkflows(env: Env, token: string, repoId: number, own
     // Files outside .github/workflows (e.g. GitHub's own "dynamic" workflows) or
     // files gone from the default branch: GitHub lists them, but we can't read them.
     const c = shaByPath.has(w.path) ? cache.get(w.path) : undefined;
-    const triggers: Triggers = c?.triggers_json ? JSON.parse(c.triggers_json) : { events: [], crons: [] };
+    const raw = c?.triggers_json ? JSON.parse(c.triggers_json) : {};
+    const triggers: Triggers = { events: Array.isArray(raw.events) ? raw.events : [], crons: ghCrons(raw.crons) };
     return {
       id: w.id,
       name: w.name,

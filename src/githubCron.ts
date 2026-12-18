@@ -1,54 +1,59 @@
 import { describeCron, nextRun, parseCron, previousRun } from './cron.ts';
 import type { Run } from './live.ts';
+import type { GhCron } from './workflows.ts';
+
+/** Crons parsed for measuring, each with its zone; GitHub accepts a few forms we don't, which go unmeasured. */
+function parsedCrons(crons: GhCron[]) {
+  return crons.flatMap((c) => {
+    try {
+      return [{ cron: parseCron(c.cron), timezone: c.timezone }];
+    } catch {
+      return [];
+    }
+  });
+}
+
+/** The latest time any of the crons was due at or before `t`, and the zone of the cron it was. */
+function lastDue(parsed: ReturnType<typeof parsedCrons>, t: number): { at: number; timezone: string } | null {
+  let best: { at: number; timezone: string } | null = null;
+  for (const p of parsed) {
+    const at = previousRun(p.cron, p.timezone, t);
+    if (at !== null && (!best || at > best.at)) best = { at, timezone: p.timezone };
+  }
+  return best;
+}
 
 /**
- * A workflow's own GitHub cron, in words (it's in UTC), and how late GitHub
- * started its last scheduled run: the run's creation time against the latest
- * time the cron was due before it.
+ * A workflow's own GitHub cron, in words (in its own time zone), and how late
+ * GitHub started its last scheduled run: the run's creation time against the
+ * latest time the cron was due before it.
  */
-export function githubCron(workflowId: number, crons: string[], runs: Run[]) {
+export function githubCron(workflowId: number, crons: GhCron[], runs: Run[]) {
   if (!crons.length) return {};
-  const parsed = crons.map((expr) => {
+  const descriptions = crons.map((c) => {
     try {
-      return { cron: parseCron(expr), description: describeCron(expr) };
+      return describeCron(c.cron);
     } catch {
-      return null; // GitHub accepts a few forms we don't; show those as written
+      return null; // shown as written
     }
   });
   const last = runs.find((r) => r.workflow_id === workflowId && r.event === 'schedule');
-  let lastScheduled = null;
-  if (last) {
-    const dues = parsed.flatMap((p) => (p ? [previousRun(p.cron, 'UTC', last.created_at)] : [])).filter((t): t is number => t !== null);
-    if (dues.length) {
-      const due = Math.max(...dues);
-      lastScheduled = { due_at: due, created_at: last.created_at, late_ms: last.created_at - due, html_url: last.html_url };
-    }
-  }
-  return { cron_descriptions: parsed.map((p) => p?.description ?? null), github_last_scheduled: lastScheduled };
+  const due = last ? lastDue(parsedCrons(crons), last.created_at) : null;
+  const lastScheduled = last && due ? { due_at: due.at, timezone: due.timezone, created_at: last.created_at, late_ms: last.created_at - due.at, html_url: last.html_url } : null;
+  return { cron_descriptions: descriptions, github_last_scheduled: lastScheduled };
 }
 
 /**
  * Runs GitHub started from a workflow's own cron get `late_ms`: how long after
  * the cron was due GitHub created them. Other runs come back as they are.
  */
-export function withLateness<R extends Run>(runs: R[], cronsByWorkflow: Map<number, string[]>): (R & { late_ms?: number })[] {
-  const parsedFor = new Map<number, ReturnType<typeof parseCron>[]>();
+export function withLateness<R extends Run>(runs: R[], cronsByWorkflow: Map<number, GhCron[]>): (R & { late_ms?: number })[] {
+  const parsedFor = new Map<number, ReturnType<typeof parsedCrons>>();
   return runs.map((r) => {
     if (r.event !== 'schedule') return r;
-    if (!parsedFor.has(r.workflow_id)) {
-      parsedFor.set(
-        r.workflow_id,
-        (cronsByWorkflow.get(r.workflow_id) || []).flatMap((expr) => {
-          try {
-            return [parseCron(expr)];
-          } catch {
-            return [];
-          }
-        }),
-      );
-    }
-    const dues = parsedFor.get(r.workflow_id)!.map((c) => previousRun(c, 'UTC', r.created_at)).filter((t): t is number => t !== null);
-    return dues.length ? { ...r, late_ms: r.created_at - Math.max(...dues) } : r;
+    if (!parsedFor.has(r.workflow_id)) parsedFor.set(r.workflow_id, parsedCrons(cronsByWorkflow.get(r.workflow_id) || []));
+    const due = lastDue(parsedFor.get(r.workflow_id)!, r.created_at);
+    return due ? { ...r, late_ms: r.created_at - due.at } : r;
   });
 }
 
@@ -82,28 +87,16 @@ const MAX_DUE_COUNT = 50_000;
  * commit (`cronsAt`), since the cron may have changed or gone since.
  * Runs come newest first, as GitHub lists them.
  */
-export function cronHistory(runs: (Run & { head_sha?: string })[], cronsAt: Map<string, string[]>): CronHistory {
-  const parsedAt = new Map<string, ReturnType<typeof parseCron>[]>();
+export function cronHistory(runs: (Run & { head_sha?: string })[], cronsAt: Map<string, GhCron[]>): CronHistory {
+  const parsedAt = new Map<string, ReturnType<typeof parsedCrons>>();
   const parsedFor = (sha: string | undefined) => {
     if (!sha) return [];
-    if (!parsedAt.has(sha)) {
-      parsedAt.set(
-        sha,
-        (cronsAt.get(sha) || []).flatMap((expr) => {
-          try {
-            return [parseCron(expr)];
-          } catch {
-            return [];
-          }
-        }),
-      );
-    }
+    if (!parsedAt.has(sha)) parsedAt.set(sha, parsedCrons(cronsAt.get(sha) || []));
     return parsedAt.get(sha)!;
   };
 
   const out: CronRun[] = runs.map((r) => {
-    const dues = parsedFor(r.head_sha).map((c) => previousRun(c, 'UTC', r.created_at)).filter((t): t is number => t !== null);
-    const due = dues.length ? Math.max(...dues) : null;
+    const due = lastDue(parsedFor(r.head_sha), r.created_at)?.at ?? null;
     return {
       id: r.id,
       number: r.number,
@@ -129,7 +122,7 @@ export function cronHistory(runs: (Run & { head_sha?: string })[], cronsAt: Map<
     const to = oldestFirst[i].c.due_at!;
     const times = new Set<number>();
     for (const c of parsedFor(oldestFirst[i].r.head_sha)) {
-      for (let t = nextRun(c, 'UTC', from); t !== null && t <= to && times.size < MAX_DUE_COUNT; t = nextRun(c, 'UTC', t)) times.add(t);
+      for (let t = nextRun(c.cron, c.timezone, from); t !== null && t <= to && times.size < MAX_DUE_COUNT; t = nextRun(c.cron, c.timezone, t)) times.add(t);
     }
     due += times.size;
   }

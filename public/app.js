@@ -1596,7 +1596,7 @@ function workflowItem(repo, w, scheds, showRepo, runs = [], tagLink = null) {
         ev.preventDefault();
         withDispatch(repo, w, 'Schedule', () => (location.hash = newScheduleHref(repo, w, move ? ghCron : null)));
       },
-      title: move ? `Move GitHub’s cron to Exectly: schedule it here, prefilled with ${ghCron} (UTC)` : scheds.length ? 'Add another schedule for this workflow, say with other inputs' : 'Schedule it',
+      title: move ? `Move GitHub’s cron to Exectly: schedule it here, prefilled with ${ghCron.cron} (${ghCron.timezone})` : scheds.length ? 'Add another schedule for this workflow, say with other inputs' : 'Schedule it',
     }, icon(move ? 'move' : scheds.length ? 'schedule-add' : 'schedule', 'glyph'));
   const run = canRun && h('button', { class: 'row-icon', type: 'button', 'aria-label': 'Run now', title: 'Run now, on a branch you pick', onclick: () => withDispatch(repo, w, 'Run now', (wf) => openRunDialog(repo, wf)) }, icon('run', 'glyph'));
   const removeCron = canEdit && w.dispatchable && (() => openEditDialog(repo, w, 'remove_schedule'));
@@ -1712,7 +1712,7 @@ async function fillNewModal(dialog, params) {
       { class: 'page-head' },
       h('div', {}, fixed && h('div', { class: 'crumbs' }, repo.full_name), h('h1', {}, fixed ? `Schedule ${name || 'this workflow'}` : 'New schedule')),
     ),
-    prefill.cron ? h('div', { class: 'banner info' }, 'Prefilled with the cron from this workflow’s ', h('code', {}, 'on: schedule'), ' (GitHub runs it in UTC).') : '',
+    prefill.cron ? h('div', { class: 'banner info' }, 'Prefilled with the cron from this workflow’s ', h('code', {}, 'on: schedule'), ` (GitHub runs it in ${prefill.timezone || 'UTC'}).`) : '',
     h('div', { class: 'card' }, scheduleForm({ account, prefill, fixed, onCancel: () => dialog.close() })),
   );
 }
@@ -2958,7 +2958,7 @@ function scheduleCell(w, sched, canRun, removeCron, tagLink = null) {
         w?.crons.length > 0 &&
           h(
             'span',
-            { class: 'sub warn-text', title: `GitHub cron (UTC): ${w.crons.join(', ')}` },
+            { class: 'sub warn-text', title: `GitHub cron: ${ghCronList(w.crons)}` },
             'GitHub’s cron runs it too',
             removeCron && h('button', { class: 'inline-icon', type: 'button', 'aria-label': 'Remove GitHub’s cron', title: 'Remove GitHub’s cron: take the schedule: trigger out of the workflow file, now that Exectly runs it', onclick: removeCron }, icon('trash', 'glyph')),
           ),
@@ -2966,18 +2966,20 @@ function scheduleCell(w, sched, canRun, removeCron, tagLink = null) {
     );
   if (w.crons.length) {
     // GitHub's own schedule, in words like Exectly's, with how late GitHub started the last one.
-    const words = w.crons.map((c, i) => w.cron_descriptions?.[i] || c);
+    const words = w.crons.map((c, i) => w.cron_descriptions?.[i] || c.cron);
     const last = w.github_last_scheduled;
-    let lateness = 'GitHub cron, UTC';
+    const zones = `GitHub cron, ${[...new Set(w.crons.map((c) => c.timezone))].join(' / ')}`;
+    let lateness = zones;
     if (last) {
       const late = last.late_ms;
       const label = late < 60_000 ? 'last one on time' : `last one ${lateBy(late)} late`;
-      lateness = ['GitHub cron, UTC · ', h('a', { class: late < 60_000 ? '' : 'warn-text', href: last.html_url, target: '_blank', rel: 'noopener', title: `Due ${absTime(last.due_at, 'UTC')} UTC, started ${absTime(last.created_at)}` }, label)];
+      const zone = last.timezone || 'UTC';
+      lateness = [`${zones} · `, h('a', { class: late < 60_000 ? '' : 'warn-text', href: last.html_url, target: '_blank', rel: 'noopener', title: `Due ${absTime(last.due_at, zone)} ${zone}, started ${absTime(last.created_at)}` }, label)];
     }
     return h(
       'div',
       {},
-      h('span', { class: 'sched-link', title: `GitHub cron (UTC): ${w.crons.join(', ')}` }, words[0] + (words.length > 1 ? ` (+${words.length - 1} more)` : '')),
+      h('span', { class: 'sched-link', title: `GitHub cron: ${ghCronList(w.crons)}` }, words[0] + (words.length > 1 ? ` (+${words.length - 1} more)` : '')),
       h('span', { class: 'sub' }, lateness),
     );
   }
@@ -3018,7 +3020,12 @@ function branchPicker(defaultBranch) {
 
 /** Ask for ref and inputs, then dispatch the workflow once. */
 function newScheduleHref(repo, w, ghCron) {
-  return `#/new?repo=${repo.id}&workflow=${w.id}` + (ghCron ? `&cron=${encodeURIComponent(ghCron)}&tz=UTC` : '');
+  return `#/new?repo=${repo.id}&workflow=${w.id}` + (ghCron ? `&cron=${encodeURIComponent(ghCron.cron)}&tz=${encodeURIComponent(ghCron.timezone)}` : '');
+}
+
+/** A workflow's own crons as written, each with the time zone GitHub runs it in: "10 6 * * 1-5 (Europe/Amsterdam)". */
+function ghCronList(crons) {
+  return crons.map((c) => `${c.cron} (${c.timezone})`).join(', ');
 }
 
 function openRunDialog(repo, w) {

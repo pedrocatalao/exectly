@@ -11,7 +11,7 @@ import { HttpError, decodeBase64Utf8, encodeBase64Utf8, json, seal, unseal } fro
 import { type DestinationKind, KIND_LABEL, type NotifyChoice, canChange, postMessage, urlHint, validName, validNotify, validWebhook } from './notify.ts';
 import { type GhRun, toRun } from './live.ts';
 import { EditError, type WorkflowChange, applyChange } from './workflowEdit.ts';
-import { type FlowJob, type WorkflowInput, dispatchInfo, flowJobs, listDispatchable, listWorkflows } from './workflows.ts';
+import { type FlowJob, type GhCron, type WorkflowInput, dispatchInfo, flowJobs, ghCrons, listDispatchable, listWorkflows } from './workflows.ts';
 import { changedInputs, parseJson, validTags } from './scheduleLabels.ts';
 
 const MAX_INPUTS = 25;
@@ -177,7 +177,7 @@ async function repoActions(env: Env, access: Access, repoId: number, refresh: bo
   const repo = findRepo(access, repoId);
   // The answer is the same for everyone who can see the repo (access was
   // checked above), so it's cached per repo for a few seconds.
-  const cacheKey = new Request(`${env.APP_URL}/__cache/repo-actions/${repo.id}`);
+  const cacheKey = new Request(`${env.APP_URL}/__cache/repo-actions-tz/${repo.id}`);
   const cache = typeof caches === 'undefined' ? null : caches.default;
   if (cache && !refresh) {
     const hit = await cache.match(cacheKey);
@@ -394,7 +394,7 @@ async function dispatchNow(req: Request, env: Env, session: Session, access: Acc
 
   const r = await dispatchWorkflow(session.accessToken, repo.owner, repo.name, workflow.id, ref, inputs);
   if (r.error) throw new HttpError(502, `GitHub refused the dispatch (${r.status}): ${r.error}`);
-  if (typeof caches !== 'undefined') await caches.default.delete(new Request(`${env.APP_URL}/__cache/repo-actions/${repo.id}`));
+  if (typeof caches !== 'undefined') await caches.default.delete(new Request(`${env.APP_URL}/__cache/repo-actions-tz/${repo.id}`));
   return json({ ok: true, html_url: r.htmlUrl });
 }
 
@@ -485,7 +485,7 @@ async function editWorkflow(req: Request, env: Env, session: Session, access: Ac
     throw e;
   }
 
-  if (typeof caches !== 'undefined') await caches.default.delete(new Request(`${env.APP_URL}/__cache/repo-actions/${repo.id}`));
+  if (typeof caches !== 'undefined') await caches.default.delete(new Request(`${env.APP_URL}/__cache/repo-actions-tz/${repo.id}`));
   return json({ ok: true, ...result });
 }
 
@@ -639,7 +639,7 @@ const CRON_RUNS_CACHE_SECONDS = 60;
  */
 async function githubCronRuns(env: Env, repo: RepoAccess, workflowId: number, path: string): Promise<CronHistory> {
   const cache = typeof caches === 'undefined' ? null : caches.default;
-  const key = new Request(`${env.APP_URL}/__cache/cron-runs/${repo.id}/${workflowId}`);
+  const key = new Request(`${env.APP_URL}/__cache/cron-runs-tz/${repo.id}/${workflowId}`);
   const hit = cache && (await cache.match(key));
   if (hit) return hit.json();
 
@@ -654,14 +654,14 @@ async function githubCronRuns(env: Env, repo: RepoAccess, workflowId: number, pa
   return data;
 }
 
-/** The crons in a workflow file at one commit. A commit never changes, so this is cached for good. */
-async function cronsAtCommit(env: Env, token: string, repo: RepoAccess, path: string, sha: string): Promise<string[]> {
+/** The crons in a workflow file at one commit, with their time zones. A commit never changes, so this is cached for good. */
+async function cronsAtCommit(env: Env, token: string, repo: RepoAccess, path: string, sha: string): Promise<GhCron[]> {
   const cache = typeof caches === 'undefined' ? null : caches.default;
-  const key = new Request(`${env.APP_URL}/__cache/crons-at/${repo.id}/${sha}/${encodeURIComponent(path)}`);
+  const key = new Request(`${env.APP_URL}/__cache/crons-at-tz/${repo.id}/${sha}/${encodeURIComponent(path)}`);
   const hit = cache && (await cache.match(key));
   if (hit) return hit.json();
   const file = `/repos/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.name)}/contents/${path.split('/').map(encodeURIComponent).join('/')}`;
-  let crons: string[] = [];
+  let crons: GhCron[] = [];
   try {
     const f = await gh<{ content: string }>(token, 'GET', `${file}?ref=${sha}`);
     crons = dispatchInfo(decodeBase64Utf8(f.content)).crons;
@@ -1021,9 +1021,9 @@ async function githubStats(env: Env, access: Access, url: URL): Promise<Response
     ).bind(ids),
     env.DB.prepare(`SELECT DISTINCT repo_id, workflow_path AS path FROM schedules WHERE repo_id IN (SELECT value FROM json_each(?1)) ORDER BY repo_id, path`).bind(ids),
   ]);
-  const targets = new Map<string, { repo: RepoAccess; path: string; crons: string[] | null }>();
+  const targets = new Map<string, { repo: RepoAccess; path: string; crons: GhCron[] | null }>();
   for (const w of withCron.results as { repo_id: number; path: string; crons: string }[]) {
-    targets.set(`${w.repo_id}:${w.path}`, { repo: findRepo(access, w.repo_id), path: w.path, crons: JSON.parse(w.crons) });
+    targets.set(`${w.repo_id}:${w.path}`, { repo: findRepo(access, w.repo_id), path: w.path, crons: ghCrons(JSON.parse(w.crons)) });
   }
   for (const w of scheduled.results as { repo_id: number; path: string }[]) {
     const key = `${w.repo_id}:${w.path}`;
@@ -1048,9 +1048,9 @@ async function githubStats(env: Env, access: Access, url: URL): Promise<Response
  * moved here, against the file at each run's commit, up to `files.left` reads
  * shared by the whole request. Cached a minute per workflow.
  */
-async function cronRunsSince(env: Env, repo: RepoAccess, path: string, crons: string[] | null, since: number, files: { left: number }): Promise<CronHistory> {
+async function cronRunsSince(env: Env, repo: RepoAccess, path: string, crons: GhCron[] | null, since: number, files: { left: number }): Promise<CronHistory> {
   const cache = typeof caches === 'undefined' ? null : caches.default;
-  const key = new Request(`${env.APP_URL}/__cache/cron-since/${repo.id}/${encodeURIComponent(path)}/${crons ? 'now' : 'at'}`);
+  const key = new Request(`${env.APP_URL}/__cache/cron-since-tz/${repo.id}/${encodeURIComponent(path)}/${crons ? 'now' : 'at'}`);
   const hit = cache && (await cache.match(key));
   if (hit) return hit.json();
 

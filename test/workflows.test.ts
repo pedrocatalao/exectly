@@ -44,7 +44,10 @@ test('invalid YAML is not dispatchable', () => {
 test('reads triggers and GitHub schedule crons', () => {
   const info = dispatchInfo('on:\n  push:\n    branches: [main]\n  schedule:\n    - cron: "0 9 * * 1-5"\n    - cron: "30 2 * * *"\njobs: {}');
   assert.deepEqual(info.events, ['push', 'schedule']);
-  assert.deepEqual(info.crons, ['0 9 * * 1-5', '30 2 * * *']);
+  assert.deepEqual(info.crons, [{ cron: '0 9 * * 1-5', timezone: 'UTC' }, { cron: '30 2 * * *', timezone: 'UTC' }]);
+  // GitHub's timezone: key; one it wouldn't know counts as UTC.
+  const zoned = dispatchInfo("on:\n  schedule:\n    - cron: '10 6 * * 1-5'\n      timezone: 'Europe/Amsterdam'\n    - cron: '0 1 * * *'\n      timezone: 'Mars/Olympus'\njobs: {}");
+  assert.deepEqual(zoned.crons, [{ cron: '10 6 * * 1-5', timezone: 'Europe/Amsterdam' }, { cron: '0 1 * * *', timezone: 'UTC' }]);
   assert.equal(info.dispatchable, false);
   assert.deepEqual(dispatchInfo('on: [push, workflow_dispatch]\njobs: {}').events, ['push', 'workflow_dispatch']);
   assert.deepEqual(dispatchInfo('on: pull_request\njobs: {}').events, ['pull_request']);
