@@ -305,6 +305,9 @@ function route(opts) {
 
   let modal = null;
   if ((m = /^\/s\/(\d+)$/.exec(path))) modal = { key: `s/${m[1]}`, open: (d) => fillScheduleModal(d, Number(m[1])) };
+  else if (path === '/chain/new') modal = { key: `chain/new?${params}`, open: (d) => fillNewChainModal(d, params) };
+  else if ((m = /^\/chain\/(\d+)$/.exec(path))) modal = { key: `chain/${m[1]}`, open: (d) => fillChainModal(d, Number(m[1])) };
+  else if ((m = /^\/chain\/(\d+)\/edit$/.exec(path))) modal = { key: `chain/${m[1]}/edit`, open: (d) => fillEditChainModal(d, Number(m[1])) };
   else if (path === '/new') modal = { key: `new?${params}`, open: (d) => fillNewModal(d, params) };
   else if (path === '/notify') modal = { key: 'notify', open: (d) => fillNotifyModal(d, params) };
   // A modal opens over the page as it is; the page's own links set what's selected.
@@ -330,7 +333,7 @@ function goQuietly(href) {
 /** What's selected, from the hash's query. */
 function selFrom(params) {
   const num = (k) => Number(params.get(k)) || null;
-  return { org: params.get('org') || null, repo: num('repo'), wf: num('wf'), show: params.get('show') === 'scheduled' ? 'scheduled' : '', status: params.get('status') || 'all', q: params.get('q') || '', tag: params.get('tag') || '' };
+  return { org: params.get('org') || null, repo: num('repo'), wf: num('wf'), chain: num('chain'), show: ['scheduled', 'chains'].includes(params.get('show')) ? params.get('show') : '', status: params.get('status') || 'all', q: params.get('q') || '', tag: params.get('tag') || '' };
 }
 
 function homeHref(sel) {
@@ -339,6 +342,7 @@ function homeHref(sel) {
   if (sel.repo) q.set('repo', sel.repo);
   if (sel.wf) q.set('wf', sel.wf);
   if (sel.show) q.set('show', sel.show);
+  if (sel.chain && sel.show === 'chains') q.set('chain', sel.chain);
   if (sel.status && sel.status !== 'all') q.set('status', sel.status);
   if (sel.q) q.set('q', sel.q);
   if (sel.tag) q.set('tag', sel.tag);
@@ -475,6 +479,10 @@ const ICONS = {
   all: '<rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/>',
   // Workflow row buttons.
   run: '<path d="M8.5 5.5v13l10-6.5z"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  bolt: '<path d="M13 3v7h6l-8 11v-7H5l8-11z"/>',
+  up: '<path d="M6 15l6-6 6 6"/>',
+  down: '<path d="M6 9l6 6 6-6"/>',
   power: '<path d="M12 3.5v8"/><path d="M7.05 6.8a7 7 0 1 0 9.9 0"/>',
   schedule: '<circle cx="12" cy="13.5" r="7"/><path d="M12 13.5v-3.5"/><path d="M10 3h4"/><path d="M12 3v3.5"/><path d="M18.2 7.3l1.3-1.3"/>',
   // Another schedule for a workflow that has one: the schedule stopwatch with a plus in place of its hand.
@@ -624,13 +632,30 @@ async function renderHome(seq, sel, force = false) {
   );
   const status = h('div', { class: 'top-status' }, updated, refreshButton);
   shell({ status }, h('div', { class: 'loading' }, 'Loading…'));
-  const [{ schedules: firstSchedules }, { runs: firstOurs }] = await Promise.all([api('/schedules'), api('/runs?limit=100'), loadRepos()]);
+  const [{ schedules: firstSchedules }, { runs: firstOurs, chain_steps: firstSteps }, { chains: firstChains }] = await Promise.all([
+    api('/schedules'),
+    api('/runs?limit=100'),
+    api('/chains'),
+    loadRepos(),
+  ]);
   if (seq !== renderSeq) return;
   const alive = () => seq === renderSeq;
 
-  let schedules, scheduleFor, scheduleById, ourRun, refused;
+  let schedules, scheduleFor, scheduleById, ourRun, refused, stepByRun;
   let schedVersion = 0;
-  const takeSchedules = (list, ours) => {
+  let chains = [];
+  let chainsFor = new Map(); // workflow id → [{ a, i }]: the chains it's a step of
+  const takeChains = (list) => {
+    chains = list;
+    state.chains = list;
+    chainsFor = new Map();
+    for (const a of list) a.steps.forEach((st, i) => chainsFor.set(st.workflow_id, [...(chainsFor.get(st.workflow_id) || []), { a, i }]));
+    schedVersion++;
+  };
+  takeChains(firstChains);
+  const takeSchedules = (list, ours, steps = []) => {
+    // GitHub runs that were chain steps, by GitHub run id: Activity says which chain started them.
+    stepByRun = new Map(steps.map((x) => [x.workflow_run_id, x]));
     schedules = list;
     // A workflow can have several schedules (say one per server, told apart by inputs or tags).
     scheduleFor = new Map();
@@ -643,7 +668,7 @@ async function renderHome(seq, sel, force = false) {
     refused = ours.filter((r) => r.error);
     schedVersion++;
   };
-  takeSchedules(firstSchedules, firstOurs);
+  takeSchedules(firstSchedules, firstOurs, firstSteps);
 
   let filters = applyRepoFilters(state.repos);
   const dataFor = new Map(); // repo id → GitHub's workflows and runs
@@ -656,7 +681,7 @@ async function renderHome(seq, sel, force = false) {
   const norm = (x) => {
     const acct = x.org ? state.me.accounts.find((a) => a.login === x.org) : null;
     const repo = x.repo ? filters.shown.find((r) => r.id === x.repo && (!acct || r.account_id === acct.id)) : null;
-    return { org: acct ? acct.login : null, repo: repo ? repo.id : null, wf: x.wf || null, show: x.show || '', status: x.status || 'all', q: x.q || '', tag: x.tag || '' };
+    return { org: acct ? acct.login : null, repo: repo ? repo.id : null, wf: x.wf || null, chain: x.show === 'chains' ? x.chain || null : null, show: x.show || '', status: x.status || 'all', q: x.q || '', tag: x.tag || '' };
   };
   sel = norm(sel);
   const acctOf = () => (sel.org ? state.me.accounts.find((a) => a.login === sel.org) : null);
@@ -932,9 +957,11 @@ async function renderHome(seq, sel, force = false) {
   // --- middle: workflows ---
   const progress = progressMeter();
   const scheduledCount = h('span', { class: 'count' });
+  const chainCount = h('span', { class: 'count' });
   const showChips = [
     ['', 'All'],
     ['scheduled', 'Scheduled', scheduledCount],
+    ['chains', 'Chains', chainCount],
   ].map(([k, label, extra]) =>
     h('a', { class: 'chip', href: '#/', 'data-show': k, onclick: (ev) => {
       if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.button) return;
@@ -989,13 +1016,138 @@ async function renderHome(seq, sel, force = false) {
   };
   const wfList = h('div', { class: 'wf-list' });
   const wfBody = h('div', {}, wfList);
+  const chainHead = h('div', { class: 'flow-head' });
+  const chainBody = h('div', { class: 'flow-body' });
+  const chainGrip = h('div', { class: 'flow-grip', title: 'Drag to resize', 'aria-hidden': 'true' });
+  const chainPanel = h('div', { class: 'flow-panel chain-flow', hidden: true }, chainGrip, chainHead, chainBody);
   const wfProblems = h('div', {});
   const wfPane = h(
     'section',
     { class: 'pane wfs-pane', 'aria-label': 'Workflows' },
-    h('div', { class: 'pane-head' }, backTo('nav', 'Back to repositories'), h('div', { class: 'pane-title' }, h('span', { class: 'ttl' }, 'Workflows'), progress), h('div', { class: 'chips filters' }, showChips, tagChip)),
+    h(
+      'div',
+      { class: 'pane-head' },
+      backTo('nav', 'Back to repositories'),
+      h('div', { class: 'pane-title' }, h('span', { class: 'ttl' }, 'Workflows'), progress),
+      h('div', { class: 'chips filters' }, showChips, tagChip),
+      // The one way to start a chain; the workflow picked, if any, is its first step.
+      h('a', {
+        class: 'btn ghost small new-chain',
+        href: '#/chain/new',
+        title: 'New chain: what runs when a workflow finishes. The workflow you’ve picked becomes its trigger.',
+        onclick: (ev) => {
+          if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.button) return;
+          ev.preventDefault();
+          location.hash = newChainHref();
+        },
+      }, icon('plus', 'glyph'), 'Chain'),
+    ),
     h('div', { class: 'pane-scroll' }, wfProblems, wfBody),
+    chainPanel,
   );
+  resizablePanel(chainPanel, chainGrip, wfPane, 'chainFlowHeight');
+
+  // --- the chain flow, under the workflows: the picked chain's steps, and a run's path ---
+  let chainShown = null; // { id, a, runId }: what the panel shows; runId null is the latest run
+  let chainTimer = 0;
+  let chainSeq = 0;
+  const drawAutoPanel = () => {
+    const a = sel.show === 'chains' && sel.chain ? chains.find((x) => x.id === sel.chain) : null;
+    chainPanel.hidden = !a;
+    if (!a) {
+      clearTimeout(chainTimer);
+      chainShown = null;
+      return;
+    }
+    if (chainShown?.id !== a.id) chainShown = { id: a.id, a, runId: null };
+    else chainShown.a = a;
+    const runs = chainShown.a.runs.filter((r) => r.status !== 'skipped');
+    const run = (chainShown.runId && runs.find((r) => r.id === chainShown.runId)) || runs[0] || null;
+    const pick = (r) => {
+      chainShown.runId = r.id;
+      drawAutoPanel();
+    };
+    chainHead.replaceChildren(
+      h('span', { class: 'flow-ttl' }, a.name),
+      run && pill(...chainRunPill(run)),
+      h('span', { class: 'sub' }, run ? [when(run.started_at), ' · ', [run.kind === 'manual' ? `Run now${run.started_by ? ` by ${run.started_by}` : ''}` : `${run.steps[0]?.workflow_name} finished`, run.completed_at && run.completed_at - run.started_at >= 1000 ? `took ${spanOf(run.started_at, run.completed_at, 'completed')}` : ''].filter(Boolean).join(' · ')] : `${chainTrigger(a)} · no runs yet`),
+      runs.length > 1 &&
+        h(
+          'span',
+          { class: 'run-dots flow-runs', 'aria-label': 'Pick a run' },
+          runs.slice(0, 8).reverse().map((r) => h('button', { type: 'button', class: `run-dot ${chainRunState(r)[0]}${r === run ? ' picked' : ''}`, title: `${chainRunState(r)[1]} · ${rel(r.started_at)}`, 'aria-label': `Show the run from ${rel(r.started_at)}`, onclick: () => pick(r) })),
+        ),
+      h('a', { class: 'flow-gh', href: `#/chain/${a.id}` }, 'Details'),
+    );
+    const keepX = chainBody.scrollLeft;
+    chainBody.replaceChildren(chainFlow(run ? run.steps : a.steps, run?.status || null));
+    chainBody.scrollLeft = keepX;
+    // A run going is followed until it's done.
+    clearTimeout(chainTimer);
+    if (run?.status === 'running') {
+      const mine = ++chainSeq;
+      chainTimer = setTimeout(async () => {
+        if (mine !== chainSeq || !alive() || chainPanel.hidden) return;
+        try {
+          const { chain } = await api(`/chains/${a.id}`);
+          if (mine !== chainSeq || !alive()) return;
+          const i = chains.findIndex((x) => x.id === chain.id);
+          if (i >= 0) chains[i] = chain;
+          if (chain.runs[0]?.status !== 'running') return home.reloadSchedules();
+        } catch {
+          // read again on the next change
+        }
+        drawAutoPanel();
+      }, 5000);
+    }
+  };
+  /** The new chain's form, starting from what's picked: a workflow, a repo, or an org. */
+  const newChainHref = () => {
+    const q = new URLSearchParams();
+    const wfRepo = sel.wf ? filters.shown.find((r) => dataFor.get(r.id)?.workflows.some((w) => w.id === sel.wf)) || state.repos.find((r) => r.id === scheduleFor.get(sel.wf)?.[0]?.repo_id) : null;
+    if (wfRepo) {
+      q.set('repo', wfRepo.id);
+      q.set('workflow', sel.wf);
+    } else if (sel.repo) q.set('repo', sel.repo);
+    else if (sel.org) q.set('account', sel.org);
+    return '#/chain/new' + (q.size ? '?' + q : '');
+  };
+  /** The chains in the org and repo picked (one with a step in the repo counts). */
+  const chainsShown = () => {
+    const a = acctOf();
+    return chains.filter((x) => (!a || x.account_id === a.id) && (!sel.repo || x.repo_ids.includes(sel.repo)) && filters.shown.some((r) => x.repo_ids.includes(r.id)));
+  };
+  let chainBuilt = { key: null, items: [] };
+  const drawChains = (animate) => {
+    const key = `${schedVersion}|${sel.org}|${sel.repo}`;
+    if (chainBuilt.key !== key) {
+      chainBuilt = {
+        key,
+        items: chainsShown().map((a) => {
+          const it = chainItem(a);
+          it.dataset.find = [a.name, a.account, ...a.steps.flatMap((st) => [st.repo, st.workflow_name]), ...a.tags].join(' ').toLowerCase();
+          it.dataset.last = String(a.runs[0]?.started_at || 0);
+          return it;
+        }),
+      };
+    }
+    const items = chainBuilt.items.filter(itemMatches).sort((a, b) => Number(b.dataset.last) - Number(a.dataset.last));
+    for (const it of items) it.classList.toggle('on', Number(it.dataset.chain) === sel.chain);
+    matchedWfs = null;
+    autoPick([]);
+    if (!items.length) {
+      wfList.replaceChildren();
+      return wfBody.replaceChildren(
+        h('p', { class: 'muted pane-empty' }, needle() ? `No chain matches “${sel.q.trim()}”.` : ['No chains here yet. ', h('a', { href: newChainHref() }, 'New chain'), ' runs workflows when another one finishes, across repos.']),
+      );
+    }
+    if (!wfBody.contains(wfList)) {
+      wfBody.replaceChildren(wfList);
+      animate = false;
+    }
+    syncRows(wfList, items, animate);
+    markMatches(items, needle());
+  };
   // Built items per repo, kept until its data, the schedules or the filter change,
   // so an update elsewhere doesn't rebuild (and unfocus) every item.
   const built = new Map();
@@ -1015,7 +1167,7 @@ async function renderHome(seq, sel, force = false) {
       const known = new Set(data.workflows.map((w) => w.id));
       const workflows = sel.show === 'scheduled' || sel.tag ? data.workflows.filter((w) => schedsOf(w.id).length) : data.workflows;
       items = [
-        ...workflows.map((w) => workflowItem(repo, w, schedsOf(w.id), showRepo, data.runs, tagLink)),
+        ...workflows.map((w) => workflowItem(repo, w, schedsOf(w.id), showRepo, data.runs, tagLink, chainsFor.get(w.id) || [])),
         // A schedule whose workflow GitHub no longer lists (deleted or renamed) stays reachable.
         ...mine.filter((s) => !known.has(s.workflow_id)).map((s) => scheduledItem(repo, s, 'GitHub no longer lists this workflow', showRepo, tagLink)),
       ];
@@ -1047,6 +1199,12 @@ async function renderHome(seq, sel, force = false) {
     const repos = shownRepos();
     const inRepos = schedules.filter((s) => repos.some((r) => r.id === s.repo_id));
     scheduledCount.textContent = String(inRepos.length);
+    chainCount.textContent = String(chainsShown().length);
+    if (sel.show === 'chains') {
+      drawTagChip(0);
+      wfProblems.replaceChildren();
+      return drawChains(animate);
+    }
     drawTagChip(inRepos.filter((s) => (s.tags || []).some((t) => sameTag(t, sel.tag))).length);
     const shownErrors = repos.filter((r) => errors.has(r.id));
     wfProblems.replaceChildren(shownErrors.length ? h('div', { class: 'banner warn' }, `Could not read ${shownErrors.length} ${shownErrors.length === 1 ? 'repository' : 'repositories'}: ${errors.get(shownErrors[0].id)}`) : '');
@@ -1080,6 +1238,11 @@ async function renderHome(seq, sel, force = false) {
     markMatches(items, needle());
     placed.then(() => alive() && gen === wfList._gen && markMatches(items, needle()));
   };
+  /** A chain's row: its flow opens under the list (a second click closes it). */
+  const pickChain = (item) => {
+    const id = Number(item.dataset.chain);
+    go({ chain: id === sel.chain ? null : id });
+  };
   const pickWorkflow = (item) => {
     const id = Number(item.dataset.wf);
     // A second click on the workflow picked shows all runs again (but on a narrow screen it just opens its runs).
@@ -1088,12 +1251,14 @@ async function renderHome(seq, sel, force = false) {
   wfList.addEventListener('click', (ev) => {
     if (ev.target.closest('a, button, input, select, label')) return;
     const item = ev.target.closest('.wf-item');
-    if (item) pickWorkflow(item);
+    if (item?.dataset.chain) pickChain(item);
+    else if (item) pickWorkflow(item);
   });
   wfList.addEventListener('keydown', (ev) => {
     if (ev.key === ' ' && ev.target.classList.contains('wf-item')) {
       ev.preventDefault();
-      pickWorkflow(ev.target);
+      if (ev.target.dataset.chain) pickChain(ev.target);
+      else pickWorkflow(ev.target);
     }
   });
 
@@ -1132,26 +1297,7 @@ async function renderHome(seq, sel, force = false) {
     h('div', { class: 'pane-scroll' }, runBanner, runBody),
     flowPanel,
   );
-  // The panel's top edge drags to resize it; its height is kept for next time.
-  const FLOW_MIN = 120;
-  flowPanel.style.height = `${Number(localStorage.getItem('flowHeight')) || 260}px`;
-  flowGrip.addEventListener('pointerdown', (ev) => {
-    ev.preventDefault();
-    const startY = ev.clientY;
-    const startH = flowPanel.offsetHeight;
-    flowGrip.setPointerCapture(ev.pointerId);
-    const move = (e) => {
-      const max = Math.max(FLOW_MIN, runPane.clientHeight - 140);
-      flowPanel.style.height = `${Math.max(FLOW_MIN, Math.min(max, startH - (e.clientY - startY)))}px`;
-    };
-    const up = () => {
-      flowGrip.removeEventListener('pointermove', move);
-      flowGrip.removeEventListener('pointerup', up);
-      localStorage.setItem('flowHeight', String(flowPanel.offsetHeight));
-    };
-    flowGrip.addEventListener('pointermove', move);
-    flowGrip.addEventListener('pointerup', up);
-  });
+  resizablePanel(flowPanel, flowGrip, runPane, 'flowHeight');
   const runsOf = (repo) => {
     const recent = dataFor.get(repo.id)?.runs || [];
     const older = olderByRepo.get(repo.id) || [];
@@ -1205,7 +1351,7 @@ async function renderHome(seq, sel, force = false) {
     }
     // Nothing picked, a search on: the runs of the workflows it leaves.
     const wanted = (id) => (wf ? id === wf : !matchedWfs || matchedWfs.has(id));
-    const all = repos.flatMap((r) => runsOf(r).filter((run) => wanted(run.workflow_id)).map((run) => ({ repo: r, run, ours: ourRun.get(run.id) })));
+    const all = repos.flatMap((r) => runsOf(r).filter((run) => wanted(run.workflow_id)).map((run) => ({ repo: r, run, ours: ourRun.get(run.id), step: stepByRun.get(run.id) })));
     const byName = new Map(repos.map((r) => [r.full_name, r]));
     const failedDispatches = sel.status === 'all' || sel.status === 'failed'
       ? refused
@@ -1499,6 +1645,10 @@ async function renderHome(seq, sel, force = false) {
       drawNav(prev.org !== sel.org);
       const retagged = prev.tag !== sel.tag;
       drawWorkflows(scope || searched || retagged || prev.show !== sel.show);
+      if (prev.chain !== sel.chain || prev.show !== sel.show) {
+        drawWorkflows();
+        drawAutoPanel();
+      }
       drawRuns(scope || searched || retagged || prev.status !== sel.status);
       // The figures follow the org and repo; arrow keys can step through several, so they wait a moment.
       if (prev.org !== sel.org || prev.repo !== sel.repo) {
@@ -1516,9 +1666,11 @@ async function renderHome(seq, sel, force = false) {
     },
     /** Schedules changed here: read them (and Exectly's runs) again. */
     async reloadSchedules() {
-      const [{ schedules: list }, { runs }] = await Promise.all([api('/schedules'), api('/runs?limit=100')]);
+      const [{ schedules: list }, { runs, chain_steps }, { chains: chainList }] = await Promise.all([api('/schedules'), api('/runs?limit=100'), api('/chains')]);
       if (!alive()) return;
-      takeSchedules(list, runs);
+      takeChains(chainList);
+      takeSchedules(list, runs, chain_steps);
+      drawAutoPanel();
       statsKey = null; // read the figures again
       loadStats();
       drawAll();
@@ -1538,6 +1690,7 @@ async function renderHome(seq, sel, force = false) {
 
   drawToggles();
   drawAll();
+  drawAutoPanel();
   setLevel(level);
   await loadStats();
   if (!alive()) return;
@@ -1549,6 +1702,29 @@ async function renderHome(seq, sel, force = false) {
   }
   goLive(seq, filters.shown, onData);
   await loadAll(filters.shown, { force });
+}
+
+/** A panel under a pane's list whose top edge drags to resize it; its height is kept for next time. */
+function resizablePanel(panel, grip, pane, key) {
+  const MIN = 120;
+  panel.style.height = `${Number(localStorage.getItem(key)) || 260}px`;
+  grip.addEventListener('pointerdown', (ev) => {
+    ev.preventDefault();
+    const startY = ev.clientY;
+    const startH = panel.offsetHeight;
+    grip.setPointerCapture(ev.pointerId);
+    const move = (e) => {
+      const max = Math.max(MIN, pane.clientHeight - 140);
+      panel.style.height = `${Math.max(MIN, Math.min(max, startH - (e.clientY - startY)))}px`;
+    };
+    const up = () => {
+      grip.removeEventListener('pointermove', move);
+      grip.removeEventListener('pointerup', up);
+      localStorage.setItem(key, String(panel.offsetHeight));
+    };
+    grip.addEventListener('pointermove', move);
+    grip.addEventListener('pointerup', up);
+  });
 }
 
 /** A workflow in the middle pane: its name and buttons, then its repo, file and schedule, and its last run. */
@@ -1574,7 +1750,7 @@ function gearLink(s) {
   return h('a', { class: 'row-icon', href: `#/s/${s.id}`, 'aria-label': 'Schedule settings', title: 'This schedule: settings, runs and delays' }, icon('gear', 'glyph'));
 }
 
-function workflowItem(repo, w, scheds, showRepo, runs = [], tagLink = null) {
+function workflowItem(repo, w, scheds, showRepo, runs = [], tagLink = null, chainList = []) {
   // Readable files in .github/workflows that this person can push to.
   const canEdit = repo.can_write && w.state === 'active' && w.path.startsWith('.github/workflows/') && w.events.length > 0;
   // Without workflow_dispatch, Run now and Schedule add it first (see withDispatch).
@@ -1611,7 +1787,7 @@ function workflowItem(repo, w, scheds, showRepo, runs = [], tagLink = null) {
     [h('span', { class: 'name', title: w.name }, w.name), w.state !== 'active' && pill('muted', w.state.replace(/_/g, ' '))],
     itemButtons(sched && enabledSwitch(sched), sched && gearLink(sched), add, run),
     // With several schedules, each gets a line of its own below; GitHub's cron warning goes on the first.
-    [where, !many && scheduleCell(w, sched, canRun, removeCron, tagLink)],
+    [where, !many && scheduleCell(w, sched, canRun, removeCron, tagLink), chainList.length > 0 && chainNote(chainList)],
     [runDots(lastRuns(w, runs)), w.last_run && h('span', { class: 'sub' }, when(w.last_run.created_at), ` · ${eventLabel(w.last_run.event)}`)],
     many &&
       h(
@@ -2033,7 +2209,9 @@ function tag(name, kind) {
   return h('span', { class: `tag${kind ? ' ' + kind : ''}` }, name);
 }
 
-function triggerCell(r, ours) {
+function triggerCell(r, ours, step = null) {
+  // A step of a chain: which one, and which step.
+  if (step) return trigger(tag('Chain', 'exectly'), h('a', { href: `#/chain/${step.chain_id}`, title: 'Open the chain' }, `${step.chain_name} · ${step.step === 0 ? 'trigger' : `step ${step.step + 1}`}`));
   if (ours?.kind === 'schedule') return trigger(tag('Exectly.at', 'exectly'), lateness(ours.dispatched_at - ours.scheduled_for, true));
   if (ours) return trigger(tag('Run now'), actorLabel(r.actor));
   // Schedules dispatch as the App's bot (Run now uses the person's own login), so a
@@ -2192,7 +2370,7 @@ function flowGraph(nodes, onOpen) {
   return h('div', { class: 'flow-graph', style: `width:${width}px;height:${height}px` }, svg, boxes);
 }
 
-function activityRow({ repo, run: r, ours, refused }) {
+function activityRow({ repo, run: r, ours, refused, step }) {
   return refused
     ? h(
         'tr',
@@ -2206,7 +2384,7 @@ function activityRow({ repo, run: r, ours, refused }) {
         { 'data-key': `run-${r.id}` },
         // The workflow's name with the result on its right.
         h('td', {}, h('div', { class: 'name-line' }, h('a', { class: 'name', href: r.html_url, target: '_blank', rel: 'noopener' }, r.name || r.title), ghRunPill(r)), h('span', { class: 'sub' }, `${repo.full_name} · #${r.number}` + (r.branch ? ` · ${r.branch}` : ''))),
-        h('td', {}, triggerCell(r, ours)),
+        h('td', {}, triggerCell(r, ours, step)),
         // When it started, and how long it took once it's done.
         h('td', { class: 'num' }, when(r.started_at || r.created_at), r.status === 'completed' && r.started_at ? h('span', { class: 'sub' }, duration(r)) : null),
       );
@@ -2374,22 +2552,22 @@ document.addEventListener('click', (e) => {
 });
 
 /** Exectly's schedule on or off: a switch, green when on. */
-function enabledSwitch(s) {
+function enabledSwitch(s, path = `/schedules/${s.id}`, noun = 'schedule') {
   const box = h('input', {
     type: 'checkbox',
     role: 'switch',
     class: 'row-switch',
     checked: s.enabled,
     disabled: !s.can_write,
-    'aria-label': s.enabled ? 'Schedule on: pause it' : 'Schedule off: resume it',
-    title: s.can_write ? (s.enabled ? 'On: click to pause this schedule' : 'Off: click to resume this schedule') : 'You need write access',
+    'aria-label': s.enabled ? `${noun[0].toUpperCase() + noun.slice(1)} on: pause it` : `${noun[0].toUpperCase() + noun.slice(1)} off: resume it`,
+    title: s.can_write ? (s.enabled ? `On: click to pause this ${noun}` : `Off: click to resume this ${noun}`) : 'You need write access',
   });
   box.addEventListener('change', async () => {
     const enabled = box.checked; // the knob answers right away
     box.disabled = true;
     try {
       // The page redraws after, so it waits for the knob to finish sliding.
-      await Promise.all([api(`/schedules/${s.id}`, { method: 'PATCH', body: { enabled } }), new Promise((r) => setTimeout(r, 200))]);
+      await Promise.all([api(path, { method: 'PATCH', body: { enabled } }), new Promise((r) => setTimeout(r, 200))]);
       toast(enabled ? 'Resumed' : 'Paused');
       scheduleChanged();
     } catch (e) {
@@ -3665,6 +3843,861 @@ function scheduleView(s, runs, github, dialog) {
     h('h2', {}, 'Runs'),
     runs.length || github?.runs?.length ? runsTable(runs, false, github?.runs) : h('p', { class: 'muted' }, 'No runs yet.'),
   ];
+}
+
+// ---------- chains ----------
+// A workflow (the trigger) and what runs when it finishes, as a tree: each
+// step runs when the one above it succeeds, fails, or either way. One row each
+// under the Chains filter; its window has its steps, its runs, and its
+// settings. Times stay with schedules: to run one at 09:00, schedule its trigger.
+
+const WHEN_WORDS = [
+  ['success', 'succeeds'],
+  ['failure', 'fails'],
+  ['always', 'either way'],
+];
+const WHEN_LANE = { success: 'ok', failure: 'bad', always: 'either' };
+const MAX_CHAIN_STEPS = 10;
+
+/** The steps that follow step i, success first. */
+function chainChildren(steps, i) {
+  const order = { success: 0, failure: 1, always: 2 };
+  return steps.map((st, k) => [st, k]).filter(([st, k]) => k > 0 && st.parent === i).sort((a, b) => order[a[0].when] - order[b[0].when]).map(([, k]) => k);
+}
+
+/** A chain run as a dot kind and a word. */
+function chainRunState(r) {
+  return (
+    {
+      succeeded: ['good', 'succeeded'],
+      failed: ['bad', 'failed'],
+      cancelled: ['muted', 'cancelled'],
+      skipped: ['muted', 'skipped: the run before was still going'],
+      running: ['running', 'running'],
+    }[r.status] || ['queued', r.status]
+  );
+}
+
+function chainDots(a) {
+  const list = a.runs.slice(0, 5).reverse();
+  if (!list.length) return pill('muted', 'never run');
+  return h(
+    'span',
+    { class: 'run-dots', 'aria-label': `Last runs: ${list.map((r) => chainRunState(r)[1]).join(', ')}` },
+    list.map((r) => {
+      const [kind, word] = chainRunState(r);
+      return h('a', { class: `run-dot ${kind}`, href: `#/chain/${a.id}`, title: `${word} · ${rel(r.started_at)}` });
+    }),
+  );
+}
+
+/** "When Build notes finishes (notes, main)": what starts it. */
+function chainTrigger(a) {
+  const t = a.steps[0];
+  return t ? `When ${t.workflow_name} finishes · ${t.repo}, ${a.trigger_branch}` : '';
+}
+
+const canRunNow = (a) => a.can_write && a.steps[0]?.dispatchable !== false;
+
+function chainItem(a) {
+  const run = canRunNow(a) && h('button', { class: 'row-icon', type: 'button', 'aria-label': 'Run now', title: `Run it now: Exectly starts ${a.steps[0].workflow_name}, and the rest follows`, onclick: () => runChain(a) }, icon('run', 'glyph'));
+  const gear = h('a', { class: 'row-icon', href: `#/chain/${a.id}`, 'aria-label': 'Chain details', title: 'This chain: its runs, and Run now, Edit, Pause and Delete' }, icon('gear', 'glyph'));
+  const it = wfItem(
+    { key: `a-${a.id}`, wf: '' },
+    h('span', { class: 'name', title: a.name }, a.name),
+    itemButtons(enabledSwitch(a, `/chains/${a.id}`, 'chain'), gear, null, run),
+    [
+      h('span', { class: 'sub chain-steps', title: a.steps.map((st, i) => `${i + 1}. ${st.workflow_name} · ${st.owner}/${st.repo} · ${st.ref}`).join('\n') }, `${a.account} · ${a.steps_line}`),
+      h('span', { class: 'sub' }, chainTrigger(a), a.enabled ? '' : ' · off'),
+      a.tags.length > 0 && h('span', { class: 'sched-tags' }, a.tags.map((t) => h('span', { class: 'stag' }, t))),
+    ],
+    [chainDots(a), a.runs[0] && h('span', { class: 'sub' }, when(a.runs[0].started_at))],
+  );
+  it.dataset.chain = String(a.id);
+  return it;
+}
+
+/** On a workflow's row: the chains it starts, or is a step of. */
+function chainNote(chainList) {
+  return h(
+    'span',
+    { class: 'sub chain-note' },
+    chainList.map(({ a, i }, k) => [k ? ', ' : '', i === 0 ? 'Starts ' : `Step ${i + 1} of `, h('a', { href: `#/chain/${a.id}`, title: `${a.name}: ${a.steps_line}` }, a.name)]),
+  );
+}
+
+async function runChain(a) {
+  try {
+    await api(`/chains/${a.id}/run`, { method: 'POST' });
+    toast(`Started ${a.name}`);
+    for (const id of a.repo_ids) {
+      const repo = state.repos?.find((r) => r.id === id);
+      if (repo) expectRun(repo);
+    }
+    scheduleChanged();
+  } catch (e) {
+    toast(e.message, 'bad');
+  }
+}
+
+/** How a step of a run went: an icon kind and a word. A step the run never got to is "to come" while it runs, else "not needed" or "not run". */
+function chainStepState(steps, i, runStatus) {
+  const st = steps[i];
+  if (st.run) {
+    if (st.run.error) return ['bad', 'not started'];
+    if (st.run.conclusion === 'success') return ['ok', 'succeeded'];
+    if (['cancelled', 'skipped', 'neutral'].includes(st.run.conclusion)) return ['skip', st.run.conclusion];
+    if (st.run.conclusion) return ['bad', st.run.conclusion.replace(/_/g, ' ')];
+    if (st.run.status === 'in_progress') return ['run', 'running'];
+    return ['wait', 'queued'];
+  }
+  const p = steps[st.parent];
+  if (i > 0 && p?.run?.status === 'completed') {
+    const ok = p.run.conclusion === 'success';
+    const chosen = st.when === 'always' || (st.when === 'success') === ok;
+    return chosen && runStatus === 'running' ? ['wait', 'to come'] : ['skip', chosen ? 'not run' : 'not needed'];
+  }
+  const above = i > 0 ? chainStepState(steps, st.parent, runStatus) : null;
+  if (runStatus === 'running' && (!above || above[0] !== 'skip')) return ['wait', 'to come'];
+  // Under a step that wasn't needed, nothing was.
+  return ['skip', above?.[1] === 'not needed' ? 'not needed' : 'not run'];
+}
+
+const runsAfterClient = (when, conclusion) => when === 'always' || (when === 'success') === (conclusion === 'success');
+
+/** The pill for a chain run: kind and word. */
+function chainRunPill(r) {
+  const [kind, word] = chainRunState(r);
+  return [kind === 'good' ? 'good' : kind === 'bad' ? 'bad' : kind === 'running' ? 'info' : 'muted', word.split(':')[0]];
+}
+
+/** Box size and spacing of a chain's flow, in px: the run flow's boxes, a little taller for a second line. */
+const CHAIN_FLOW = { w: 156, h: 40, gx: 56, gy: 14, pad: 14 };
+
+/**
+ * The steps left to right, like the run flow: the trigger first, the path when
+ * every step succeeds along the top row, and each other branch forking off below
+ * the step it follows. Lines are green for "if it succeeds", red for "if it
+ * fails", blue for "either way". With a run, each step shows how it went, and
+ * the branches it didn't take are faded.
+ */
+function chainFlow(steps, runStatus = null, edit = null) {
+  if (!steps.length) return h('p', { class: 'muted flow-empty' }, 'No steps.');
+  // Editing, the boxes pick a step, and a (+) beside a step adds one after it: more room between them for it.
+  const F = edit ? { ...CHAIN_FLOW, gx: 66, gy: 30 } : CHAIN_FLOW;
+  const col = [];
+  const row = [];
+  let nextRow = 0;
+  const place = (i, c) => {
+    col[i] = c;
+    const kids = chainChildren(steps, i);
+    if (!kids.length) row[i] = nextRow++;
+    kids.forEach((k, n) => {
+      place(k, c + 1);
+      if (n === 0) row[i] = row[k];
+    });
+  };
+  place(0, 0);
+  const state = (i) => (runStatus ? chainStepState(steps, i, runStatus) : ['idle', '']);
+  const pos = (i) => ({ x: F.pad + col[i] * (F.w + F.gx), y: F.pad + row[i] * (F.h + F.gy) });
+  const shown = steps.map((_, i) => i).filter((i) => col[i] !== undefined);
+  const width = Math.max(...shown.map((i) => pos(i).x)) + F.w + F.pad + (edit ? 34 : 0);
+  const height = Math.max(...shown.map((i) => pos(i).y)) + F.h + F.pad + (edit ? 8 : 0);
+  const NS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(NS, 'svg');
+  svg.setAttribute('class', 'flow-lines');
+  svg.setAttribute('width', width);
+  svg.setAttribute('height', height);
+  for (const k of shown.slice(1)) {
+    const st = steps[k];
+    const p = pos(st.parent);
+    const q = pos(k);
+    const [x1, y1, x2, y2] = [p.x + F.w, p.y + F.h / 2, q.x, q.y + F.h / 2];
+    const mx = x1 + F.gx / 2;
+    const off = runStatus && state(k)[0] === 'skip' && !st.run;
+    const waiting = runStatus && state(k)[0] === 'wait';
+    const line = document.createElementNS(NS, 'path');
+    line.setAttribute('d', y1 === y2 ? `M${x1} ${y1} L${x2} ${y2}` : `M${x1} ${y1} C${mx} ${y1} ${mx} ${y2} ${x2} ${y2}`);
+    line.setAttribute('class', `${WHEN_LANE[st.when]}${off ? ' off' : ''}${waiting ? ' waiting' : ''}`);
+    svg.append(line);
+    // The condition, on the line where it arrives (the straight "succeeds" line needs no word).
+    if (st.when !== 'success' || y1 !== y2) {
+      const t = document.createElementNS(NS, 'text');
+      // Under the line: a branch comes down from above, so the curve stays clear of it.
+      t.setAttribute('x', x2 - 4);
+      t.setAttribute('y', y1 === y2 ? y2 - 5 : y2 + 13);
+      t.setAttribute('text-anchor', 'end');
+      t.setAttribute('class', `${WHEN_LANE[st.when]}${off ? ' off' : ''}`);
+      t.textContent = { success: 'succeeds', failure: 'fails', always: 'either way' }[st.when];
+      svg.append(t);
+    }
+  }
+  if (edit) {
+    const graph = h('div', { class: 'flow-graph edit', style: `width:${width}px;height:${height}px` }, svg);
+    let menu = null;
+    const closeMenu = () => {
+      menu?.remove();
+      menu = null;
+      document.removeEventListener('pointerdown', outside, true);
+    };
+    const outside = (ev) => !menu?.contains(ev.target) && !ev.target.closest?.('.flow-add') && closeMenu();
+    for (const i of shown) {
+      const st = steps[i];
+      const { x, y } = pos(i);
+      graph.append(
+        h(
+          'button',
+          {
+            type: 'button',
+            class: `flow-job idle${st.empty ? ' empty' : ''}${i === edit.selected ? ' picked' : ''}`,
+            style: `left:${x}px;top:${y}px;width:${F.w}px;height:${F.h}px`,
+            title: st.empty ? 'Pick a workflow for this step' : `${st.workflow_name} · ${st.repo}: edit this step`,
+            onclick: () => edit.onSelect(i),
+          },
+          icon(i === 0 ? 'bolt' : 'st-job', 'st'),
+          h('span', { class: 'two' }, h('span', { class: 'name' }, st.empty ? 'Pick a workflow' : st.workflow_name), h('span', { class: 'sub' }, st.empty ? (i === 0 ? 'the trigger' : '') : st.repo)),
+        ),
+      );
+      const free = edit.free(i);
+      if (!free.length) continue;
+      // Right of the step: level with it if nothing follows it yet, else just under its line out.
+      const leaf = !chainChildren(steps, i).length;
+      const px = x + F.w + 9;
+      const py = leaf ? y + F.h / 2 - 10 : y + F.h / 2 + 8;
+      graph.append(
+        h('button', {
+          type: 'button',
+          class: 'flow-add',
+          style: `left:${px}px;top:${py}px`,
+          title: 'Add a step after this one',
+          'aria-label': 'Add a step after this one',
+          onclick: () => {
+            closeMenu();
+            menu = h(
+              'div',
+              { class: 'add-menu', style: `left:${px}px;top:${py + 24}px` },
+              h('span', { class: 'sub' }, 'Runs when this step'),
+              free.map((w) => h('button', { type: 'button', class: `add-lane ${WHEN_LANE[w]}`, onclick: () => (closeMenu(), edit.onAdd(i, w)) }, { success: 'succeeds', failure: 'fails', always: 'either way' }[w])),
+            );
+            graph.append(menu);
+            document.addEventListener('pointerdown', outside, true);
+          },
+        }, icon('plus', 'glyph')),
+      );
+    }
+    return graph;
+  }
+  const boxes = shown.map((i) => {
+    const st = steps[i];
+    const { x, y } = pos(i);
+    const [kind, word] = state(i);
+    const time = st.run?.started_at ? spanOf(st.run.started_at, st.run.completed_at, st.run.status) : '';
+    const file = (st.workflow_path || '').split('/').pop();
+    const href = st.run?.html_url || (st.owner && file ? `https://github.com/${st.owner}/${st.repo}/actions/workflows/${file}` : null);
+    return h(
+      href ? 'a' : 'div',
+      {
+        class: `flow-job ${kind}`,
+        href,
+        target: href ? '_blank' : null,
+        rel: 'noopener',
+        style: `left:${x}px;top:${y}px;width:${F.w}px;height:${F.h}px`,
+        title: [st.workflow_name, `${st.owner ? st.owner + '/' : ''}${st.repo}${st.ref ? ' · ' + st.ref : ''}`, st.run?.error || word, i === 0 ? 'the trigger' : ''].filter(Boolean).join('\n'),
+      },
+      icon(kind === 'idle' ? (i === 0 ? 'bolt' : 'st-job') : `st-${kind}`, 'st'),
+      // The repo, then how long it took (or how it went, if it never ran).
+      h('span', { class: 'two' }, h('span', { class: 'name' }, st.workflow_name), h('span', { class: 'sub' }, [st.repo, time || (runStatus && word !== 'succeeded' ? word : '')].filter(Boolean).join(' · '))),
+    );
+  });
+  return h('div', { class: 'flow-graph', style: `width:${width}px;height:${height}px` }, svg, boxes);
+}
+
+/** The steps a run went through, in order, and the one it's about to start. */
+function runPath(steps) {
+  const out = [];
+  let cur = 0;
+  while (cur >= 0 && steps[cur]) {
+    out.push(cur);
+    const r = steps[cur].run;
+    if (!r || r.status !== 'completed' || r.conclusion === 'cancelled') break;
+    cur = chainChildren(steps, cur).find((k) => runsAfterClient(steps[k].when, r.conclusion)) ?? -1;
+  }
+  return out;
+}
+
+/** The runs, one line each: how it went, when, how it started, and the path it took. */
+function chainRuns(a) {
+  if (!a.runs.length) return h('p', { class: 'muted' }, a.steps[0] ? `No runs yet. It starts the next time ${a.steps[0].workflow_name} finishes on ${a.trigger_branch}.` : 'No runs yet.');
+  return h(
+    'div',
+    { class: 'chain-runs' },
+    a.runs.map((r) => {
+      const by = r.kind === 'manual' ? `Run now${r.started_by ? ` by ${r.started_by}` : ''}` : `${r.steps[0]?.workflow_name || 'The trigger'} finished`;
+      const path = runPath(r.steps);
+      return h(
+        'div',
+        { class: 'chain-run' },
+        pill(...chainRunPill(r)),
+        h('span', { class: 'chain-run-when', title: absTime(r.started_at) }, when(r.started_at)),
+        r.status === 'skipped'
+          ? h('span', { class: 'sub' }, `${by}, but the run before was still going`)
+          : h(
+              'span',
+              { class: 'chain-path' },
+              path.map((i, n) => {
+                const st = r.steps[i];
+                const [kind, word] = chainStepState(r.steps, i, r.status);
+                const name = st.run?.html_url ? h('a', { href: st.run.html_url, target: '_blank', rel: 'noopener', title: `${st.repo} · ${word}` }, st.workflow_name) : h('span', { title: `${st.repo} · ${word}` }, st.workflow_name);
+                return [n > 0 && h('span', { class: `chain-arrow ${WHEN_LANE[st.when]}` }, st.when === 'success' ? '→' : `→ ${st.when === 'failure' ? 'fails' : 'either way'} →`), h('span', { class: `chain-step-run ${kind}` }, icon(`st-${kind}`, 'st'), name)];
+              }),
+            ),
+        h('span', { class: 'sub chain-run-by' }, r.status === 'skipped' ? '' : [by, r.completed_at && r.completed_at - r.started_at >= 1000 ? `took ${spanOf(r.started_at, r.completed_at, 'completed')}` : ''].filter(Boolean).join(' · ')),
+        r.error && h('div', { class: 'sub bad-text chain-run-err' }, r.error),
+      );
+    }),
+  );
+}
+
+async function fillChainModal(dialog, id) {
+  const body = dialog.querySelector('.modal-body');
+  const [{ chain: a }] = await Promise.all([api(`/chains/${id}`), loadRepos()]);
+  if (!dialog.isConnected) return;
+  if (modalState?.dialog === dialog) {
+    modalState.refresh = async () => {
+      const top = dialog.scrollTop;
+      await fillChainModal(dialog, id);
+      dialog.scrollTop = top;
+    };
+  }
+  const runsBox = h('div', {}, chainRuns(a));
+  body.replaceChildren(...chainView(a, dialog, runsBox).filter((x) => x != null && x !== false));
+  // While a run is going, its steps are read again every few seconds (only the runs: the settings keep what's typed).
+  const poll = async () => {
+    if (!dialog.isConnected || !dialog.open) return;
+    try {
+      const { chain: fresh } = await api(`/chains/${id}`);
+      if (!dialog.isConnected) return;
+      runsBox.replaceChildren(chainRuns(fresh));
+      if (fresh.runs.some((r) => r.status === 'running')) dialog._poll = setTimeout(poll, 8000);
+      else state.home?.reloadSchedules().catch(() => {});
+    } catch {
+      // try again on the next change
+    }
+  };
+  clearTimeout(dialog._poll);
+  if (a.runs.some((r) => r.status === 'running')) dialog._poll = setTimeout(poll, 8000);
+}
+
+function chainView(a, dialog, runsBox) {
+  const act = (label, fn, cls = '', title = null) =>
+    h('button', {
+      class: `btn ${cls}`,
+      type: 'button',
+      title,
+      onclick: async (ev) => {
+        const btn = ev.currentTarget;
+        btn.disabled = true;
+        try {
+          if ((await fn()) !== false) scheduleChanged();
+        } catch (e) {
+          toast(e.message, 'bad');
+        } finally {
+          btn.disabled = false;
+        }
+      },
+    }, label);
+  const trig = a.steps[0];
+  const actions = a.can_write
+    ? h(
+        'div',
+        { class: 'actions' },
+        canRunNow(a) &&
+          act('Run now', async () => {
+            await api(`/chains/${a.id}/run`, { method: 'POST' });
+            toast(`Started ${a.name}`);
+            for (const id of a.repo_ids) {
+              const repo = state.repos?.find((r) => r.id === id);
+              if (repo) expectRun(repo);
+            }
+          }, '', `Exectly starts ${trig?.workflow_name}, and the rest follows`),
+        h('a', { class: 'btn', href: `#/chain/${a.id}/edit` }, 'Edit'),
+        act(a.enabled ? 'Pause' : 'Resume', async () => {
+          await api(`/chains/${a.id}`, { method: 'PATCH', body: { enabled: !a.enabled } });
+          toast(a.enabled ? 'Paused' : 'Resumed');
+        }),
+        act('Delete', async () => {
+          if (!confirm(`Delete “${a.name}”? Its run history goes with it.`)) return false;
+          await api(`/chains/${a.id}`, { method: 'DELETE' });
+          toast('Deleted');
+          dialog.close();
+        }, 'danger'),
+      )
+    : h('span', { class: 'pill muted', title: 'You need write access to every repository it runs in' }, 'read only');
+  const done = a.runs.filter((r) => r.status !== 'skipped' && r.status !== 'running');
+  const last = a.runs.find((r) => r.status !== 'skipped');
+  const lastKind = last ? chainRunState(last)[0] : null;
+  return [
+    h(
+      'div',
+      { class: 'page-head' },
+      h(
+        'div',
+        {},
+        h('div', { class: 'crumbs' }, h('a', { href: homeHref({ org: a.account, show: 'chains' }) }, a.account), ' / chains'),
+        h('h1', {}, a.name),
+        h('div', { class: 'muted' }, a.steps_line),
+        a.tags.length > 0 && h('span', { class: 'sched-tags' }, a.tags.map((t) => h('span', { class: 'stag' }, t))),
+      ),
+      actions,
+    ),
+    !a.enabled && h('div', { class: 'banner warn' }, a.paused_reason || `Paused: ${trig?.workflow_name} finishing doesn’t start it until you resume it.`),
+    h(
+      'div',
+      { class: 'summary' },
+      tile('Starts', trig ? `When ${trig.workflow_name} finishes` : '—', trig ? `${trig.owner}/${trig.repo} · on ${a.trigger_branch}${canRunNow(a) ? ' · or Run now' : ''}` : ''),
+      tile('Last run', last ? pill(lastKind === 'good' ? 'good' : lastKind === 'bad' ? 'bad' : lastKind === 'running' ? 'info' : 'muted', chainRunState(last)[1]) : 'never', last ? absTime(last.started_at) : ''),
+      tile('Succeeded', done.length ? `${done.filter((r) => r.status === 'succeeded').length} of ${done.length}` : '—', done.length ? 'of its latest runs' : 'no finished runs yet'),
+    ),
+    h('h2', {}, 'Runs'),
+    runsBox,
+  ];
+}
+
+async function fillNewChainModal(dialog, params) {
+  const body = dialog.querySelector('.modal-body');
+  await loadRepos();
+  if (!dialog.isConnected) return;
+  const repo = Number(params.get('repo')) ? state.repos.find((r) => r.id === Number(params.get('repo'))) : null;
+  const account = repo ? accountOf(repo)?.login : params.get('account') || state.home?.sel.org;
+  dialog.classList.add('chain-modal');
+  body.replaceChildren(chainForm({ account, prefill: { repoId: repo?.id || null, workflowId: Number(params.get('workflow')) || null }, onCancel: () => dialog.close() }));
+}
+
+async function fillEditChainModal(dialog, id) {
+  const body = dialog.querySelector('.modal-body');
+  const [{ chain }] = await Promise.all([api(`/chains/${id}`), loadRepos()]);
+  if (!dialog.isConnected) return;
+  if (!chain.can_write) return body.replaceChildren(h('div', { class: 'banner warn' }, 'You need write access to every repository it runs in to edit it.'));
+  dialog.classList.add('chain-modal');
+  body.replaceChildren(chainForm({ chain, onCancel: () => (location.hash = `#/chain/${id}`) }));
+}
+
+/** Every workflow of a repo, as the workflows list has them (read once if the list hasn't yet). */
+async function repoWorkflowsFor(repo) {
+  const have = state.actions.get(repo.id)?.data?.workflows;
+  if (have) return have;
+  return (await fetchActions(repo)).workflows;
+}
+
+/**
+ * Picks a step's workflow from every workflow of the account's repos that this
+ * person can push to: a search, the repos as groups, and first the workflows
+ * with the same file as the step before, in the other repos.
+ */
+function workflowPicker({ repos, sameAs, usedAt, onPick, trigger = () => false }) {
+  let picked = null; // { repo, w }
+  const label = h('span', { class: 'ph' }, 'Pick a workflow…');
+  const button = h('button', { type: 'button', class: 'wf-combo', 'aria-haspopup': 'listbox' }, label, icon('back', 'glyph chev'));
+  const search = h('input', { type: 'search', placeholder: 'Search workflows', 'aria-label': 'Search workflows', autocomplete: 'off', spellcheck: 'false' });
+  const list = h('div', { class: 'wf-options', role: 'listbox' });
+  const panel = h('div', { class: 'wf-panel', hidden: true }, search, list);
+  const box = h('div', { class: 'wf-picker' }, button, panel);
+  const loaded = new Map(); // repo id → workflows, or an Error
+  let loading = false;
+
+  const load = async () => {
+    if (loading) return;
+    loading = true;
+    const todo = repos().filter((r) => !loaded.has(r.id));
+    let i = 0;
+    const worker = async () => {
+      while (i < todo.length) {
+        const r = todo[i++];
+        try {
+          loaded.set(r.id, await repoWorkflowsFor(r));
+        } catch (e) {
+          loaded.set(r.id, e);
+        }
+        if (!panel.hidden) draw();
+      }
+    };
+    await Promise.all([worker(), worker(), worker(), worker()]);
+    loading = false;
+    if (!panel.hidden) draw();
+  };
+
+  const option = (r, w, showRepo) => {
+    const file = w.path.replace('.github/workflows/', '');
+    // The trigger starts the chain by finishing, so it needs no workflow_dispatch (only Run now does).
+    const off = w.state !== 'active' || (!w.dispatchable && !trigger());
+    const used = usedAt(r.id, w.id);
+    return h(
+      'div',
+      {
+        class: `wf-option${off ? ' off' : ''}`,
+        role: 'option',
+        title: off ? (w.state !== 'active' ? `This workflow is ${w.state.replace(/_/g, ' ')}` : 'It needs a workflow_dispatch trigger first: Run now or Schedule on its row offers to add it') : `${w.name} · ${r.full_name} · ${file}`,
+        onclick: () => !off && pick(r, w),
+      },
+      h('div', {}, h('div', {}, w.name), h('div', { class: 'sub' }, showRepo ? `${r.full_name} · ${file}` : file)),
+      off ? h('span', { class: 'badge' }, w.state !== 'active' ? w.state.replace(/_/g, ' ') : 'no workflow_dispatch') : used ? h('span', { class: 'badge' }, used) : !w.dispatchable && h('span', { class: 'badge', title: 'It starts the chain when it finishes; Run now can’t start it' }, 'no Run now'),
+    );
+  };
+
+  const draw = () => {
+    const q = search.value.trim().toLowerCase();
+    const matches = (r, w) => !q || `${w.name} ${w.path} ${r.full_name}`.toLowerCase().includes(q);
+    const out = [];
+    const prev = sameAs();
+    if (prev && !q) {
+      const file = prev.path.split('/').pop();
+      const same = repos().flatMap((r) => (loaded.get(r.id) instanceof Array ? loaded.get(r.id) : []).filter((w) => w.path.split('/').pop() === file && !(r.id === prev.repoId && w.id === prev.workflowId)).map((w) => [r, w]));
+      if (same.length) out.push(h('div', { class: 'wf-group' }, 'Same file as the step above, in other repositories'), ...same.map(([r, w]) => option(r, w, true)));
+    }
+    for (const r of [...repos()].sort((a, b) => a.name.localeCompare(b.name))) {
+      const ws = loaded.get(r.id);
+      if (ws instanceof Error) {
+        if (!q) out.push(h('div', { class: 'wf-group' }, r.full_name), h('div', { class: 'wf-option off' }, h('span', { class: 'sub' }, `Could not read its workflows: ${ws.message}`)));
+        continue;
+      }
+      if (!ws) continue;
+      const shown = ws.filter((w) => matches(r, w));
+      if (shown.length) out.push(h('div', { class: 'wf-group' }, r.full_name), ...shown.map((w) => option(r, w, false)));
+    }
+    const pending = repos().filter((r) => !loaded.has(r.id)).length;
+    if (pending) out.push(h('div', { class: 'wf-option off' }, h('span', { class: 'sub' }, `Reading ${pending} more ${pending === 1 ? 'repository' : 'repositories'}…`)));
+    else if (!out.length) out.push(h('div', { class: 'wf-option off' }, h('span', { class: 'sub' }, q ? 'No workflow matches.' : 'No repositories you can push to here.')));
+    list.replaceChildren(...out);
+  };
+
+  const outside = (ev) => !box.contains(ev.target) && close();
+  // In a box that scrolls (a chain's step), the list floats over the page, below the field or above it, wherever there's more room.
+  const scroller = () => box.closest('.chain-modal .chain-step');
+  const onScroll = (ev) => ev.target === scroller() && close();
+  const place = () => {
+    const r = button.getBoundingClientRect();
+    const below = innerHeight - r.bottom - 12;
+    const above = r.top - 12;
+    const down = below >= 330 || below >= above;
+    panel.classList.add('floating');
+    Object.assign(panel.style, { left: `${r.left}px`, width: `${r.width}px`, top: down ? `${r.bottom + 4}px` : 'auto', bottom: down ? 'auto' : `${innerHeight - r.top + 4}px` });
+    list.style.maxHeight = `${Math.max(120, Math.min(288, (down ? below : above) - 50))}px`;
+  };
+  const open = () => {
+    panel.hidden = false;
+    box.classList.add('open');
+    draw();
+    load();
+    if (scroller()) {
+      place();
+      document.addEventListener('scroll', onScroll, true);
+    }
+    search.focus();
+    document.addEventListener('pointerdown', outside, true);
+  };
+  const close = () => {
+    panel.hidden = true;
+    box.classList.remove('open');
+    document.removeEventListener('pointerdown', outside, true);
+    document.removeEventListener('scroll', onScroll, true);
+  };
+  const pick = (r, w) => {
+    picked = { repo: r, w };
+    label.className = '';
+    label.replaceChildren(w.name, h('span', { class: 'sub' }, ` · ${r.full_name}`));
+    close();
+    onPick(r, w);
+  };
+  button.addEventListener('click', () => (panel.hidden ? open() : close()));
+  search.addEventListener('input', draw);
+  search.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Escape') {
+      ev.preventDefault();
+      ev.stopPropagation();
+      close();
+      button.focus();
+    } else if (ev.key === 'Enter') {
+      ev.preventDefault();
+      list.querySelector('.wf-option:not(.off)')?.click();
+    }
+  });
+  return {
+    box,
+    get value() {
+      return picked;
+    },
+    /** Show a workflow as picked, reading its repo's workflows first. */
+    async set(repoId, workflowId) {
+      const r = repos().find((x) => x.id === repoId);
+      if (!r) return false;
+      try {
+        const ws = loaded.get(r.id) instanceof Array ? loaded.get(r.id) : await repoWorkflowsFor(r);
+        loaded.set(r.id, ws);
+        const w = ws.find((x) => x.id === workflowId);
+        if (!w) return false;
+        pick(r, w);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    reset() {
+      picked = null;
+      loaded.clear();
+      label.className = 'ph';
+      label.replaceChildren('Pick a workflow…');
+    },
+  };
+}
+
+/**
+ * The chain's form, filling its modal without scrolling: the name and tags on
+ * top, then the flow (scaled down to fit) and the picked step's editor (its
+ * workflow, branch, inputs, and when it runs), half the room each. Clicking
+ * a box picks the step to edit; a (+) beside one adds a step after it. Steps
+ * are sent as a list, each after the one it follows, naming it.
+ */
+function chainForm({ chain, account, prefill = {}, onCancel } = {}) {
+  const editing = Boolean(chain);
+  const errorBox = h('span', { class: 'form-error', role: 'alert' });
+  const submit = h('button', { class: 'btn primary', type: 'submit' }, editing ? 'Save' : 'Create chain');
+  const writable = (state.repos || []).filter((r) => r.can_write);
+  const accounts = state.me.accounts.filter((a) => writable.some((r) => r.account_id === a.id));
+  let accountId = editing ? chain.account_id : (accounts.find((a) => a.login === account) || accounts[0])?.id;
+  const accountSel = h('select', {}, accounts.map((a) => h('option', { value: a.id, selected: a.id === accountId }, a.login)));
+  const reposOfAccount = () => writable.filter((r) => r.account_id === accountId);
+  const nameInput = h('input', { type: 'text', value: chain?.name ?? '', required: true, maxlength: 80, placeholder: 'Release chain' });
+
+  const graphBox = h('div', { class: 'chain-edit-graph' });
+  const editorBox = h('div', { class: 'chain-editor' });
+  let root = null;
+  let selected = null;
+  const order = { success: 0, failure: 1, always: 2 };
+  /** The steps in the order they're sent: each one after the one it follows. */
+  const all = () => {
+    const out = [];
+    const walk = (n) => {
+      out.push(n);
+      for (const c of [...n.kids].sort((x, y) => order[x.when] - order[y.when])) walk(c);
+    };
+    if (root) walk(root);
+    return out;
+  };
+  /** What can still follow a step: one next step per result, or one either way. */
+  const freeAfter = (n) => {
+    const taken = n.kids.map((k) => k.when);
+    if (taken.includes('always')) return [];
+    return taken.length ? ['success', 'failure'].filter((w) => !taken.includes(w)) : ['success', 'failure', 'always'];
+  };
+  const draw = () => {
+    const list = all();
+    const steps = list.map((n) => {
+      const v = n.picker.value;
+      return { workflow_name: v?.w.name || '', repo: v?.repo.name || '', empty: !v, parent: n.parent ? list.indexOf(n.parent) : null, when: n.when };
+    });
+    graphBox.replaceChildren(
+      chainFlow(steps, null, {
+        selected: list.indexOf(selected),
+        onSelect: (i) => select(list[i]),
+        free: (i) => (list.length >= MAX_CHAIN_STEPS ? [] : freeAfter(list[i])),
+        onAdd: (i, when) => {
+          const kid = makeNode({}, list[i], when);
+          list[i].kids.push(kid);
+          select(kid);
+          kid.picker.box.querySelector('.wf-combo').click();
+        },
+      }),
+    );
+    fit();
+    list.forEach((n, i) => n.number(i));
+    if (selected) selected.drawSeg();
+    editorBox.replaceChildren(selected ? selected.card : '');
+  };
+  const select = (n) => {
+    selected = n;
+    draw();
+  };
+  /** The flow never scrolls: bigger than its half of the modal, it's drawn smaller. */
+  let fitSize = '';
+  const fit = () => {
+    const g = graphBox.firstElementChild;
+    if (!g || !graphBox.isConnected) return;
+    fitSize = `${graphBox.clientWidth}x${graphBox.clientHeight}`;
+    const k = Math.min(1, (graphBox.clientWidth - 2) / g.offsetWidth, (graphBox.clientHeight - 2) / g.offsetHeight);
+    g.style.transformOrigin = '0 0';
+    g.style.transform = k < 1 ? `scale(${k})` : '';
+  };
+  new ResizeObserver(() => requestAnimationFrame(() => `${graphBox.clientWidth}x${graphBox.clientHeight}` !== fitSize && fit())).observe(graphBox);
+
+  const makeNode = (init = {}, parent = null, when = 'success') => {
+    const n = { parent, when, kids: [] };
+    const isTrigger = () => n.parent === null;
+    const no = h('span', { class: 'step-no' });
+    const seg = h('span', { class: 'seg', role: 'group', 'aria-label': 'Runs when the step before it' });
+    n.drawSeg = () => {
+      const taken = n.parent ? n.parent.kids.filter((k) => k !== n).map((k) => k.when) : [];
+      seg.replaceChildren(
+        ...WHEN_WORDS.map(([k, word]) => {
+          // A step has one next step per result: one for success and one for failure, or one either way.
+          const clash = taken.includes(k) || taken.includes('always') || (k === 'always' && taken.length > 0);
+          return h('button', { type: 'button', 'data-k': k, class: k === n.when ? 'on' : '', disabled: clash && k !== n.when, title: clash ? 'Another step already follows this result' : null, onclick: () => ((n.when = k), draw()) }, word);
+        }),
+      );
+    };
+    const remove = h('button', { type: 'button', class: 'btn ghost small danger', onclick: () => {
+      if (n.kids.length && !confirm('Remove this step and the steps after it?')) return;
+      n.parent.kids.splice(n.parent.kids.indexOf(n), 1);
+      select(n.parent);
+    } }, icon('trash', 'glyph'), 'Remove step');
+    const ref = branchPicker(null);
+    const refHint = h('small');
+    const inputsBox = h('div');
+    const branchField = h('label', { class: 'field step-branch', hidden: true }, h('span', {}, 'Branch'), ref, refHint);
+    const details = h('div', { class: 'step-details', hidden: true }, inputsBox);
+    const picker = workflowPicker({
+      repos: reposOfAccount,
+      trigger: isTrigger,
+      sameAs: () => {
+        const above = n.parent?.picker.value;
+        return above ? { path: above.w.path, repoId: above.repo.id, workflowId: above.w.id } : null;
+      },
+      usedAt: (repoId, workflowId) => {
+        const k = all().findIndex((x) => x !== n && x.picker.value?.repo.id === repoId && x.picker.value?.w.id === workflowId);
+        return k < 0 ? null : k === 0 ? 'trigger' : `step ${k + 1}`;
+      },
+      onPick: (repo, w) => {
+        ref.load(repo.id, n.pendingRef ?? '');
+        n.pendingRef = null;
+        refHint.textContent = isTrigger() ? 'Its runs on this branch start the chain' + (w.dispatchable ? ', and Run now starts it here.' : '.') : '';
+        const entries = Object.entries(w.inputs || {});
+        inputsBox.replaceChildren(
+          !w.dispatchable
+            ? h('p', { class: 'hint' }, 'It has no workflow_dispatch trigger, so Run now can’t start it: the chain starts only when it finishes.')
+            : entries.length
+              ? h('fieldset', {}, h('legend', {}, isTrigger() ? 'Inputs, for Run now' : 'Inputs'), entries.map(([name, spec]) => inputField(name, spec, n.pendingInputs?.[name])))
+              : h('p', { class: 'hint' }, 'This workflow takes no inputs.'),
+        );
+        n.pendingInputs = null;
+        details.hidden = false;
+        branchField.hidden = false;
+        if (root) draw(); // the box shows its name
+      },
+    });
+    n.picker = picker;
+    const head = h(
+      'div',
+      { class: 'chain-step-head' },
+      no,
+      parent ? h('span', { class: 'step-cond' }, h('span', { class: 'sub' }, 'runs when the step before it'), seg) : h('span', { class: 'sub' }, 'the chain starts when it finishes'),
+      parent && h('span', { class: 'step-tools' }, remove),
+    );
+    n.card = h('div', { class: 'chain-step' }, head, h('div', { class: 'step-main' }, h('div', { class: 'field' }, h('span', {}, 'Workflow'), picker.box), branchField), details);
+    n.number = (i) => (no.textContent = i === 0 ? 'Trigger' : `Step ${i + 1}`);
+    n.value = () => {
+      const v = picker.value;
+      return v && { repo_id: v.repo.id, workflow_id: v.w.id, ref: ref.value, inputs: v.w.dispatchable ? collectInputs(inputsBox) : {}, when: n.when };
+    };
+    n.reset = () => {
+      picker.reset();
+      details.hidden = true;
+      branchField.hidden = true;
+      inputsBox.replaceChildren();
+    };
+    if (init.repo_id) {
+      n.pendingRef = init.ref && init.ref !== state.repos.find((r) => r.id === init.repo_id)?.default_branch ? init.ref : '';
+      n.pendingInputs = init.inputs || {};
+      picker.set(init.repo_id, init.workflow_id).then((ok) => {
+        if (!ok && editing) {
+          details.replaceChildren(h('div', { class: 'banner warn' }, `${init.workflow_name} in ${init.owner}/${init.repo} can’t be found any more: pick it again or remove this step.`));
+          details.hidden = false;
+        }
+      });
+    }
+    return n;
+  };
+
+  const tags = tagsField(chain?.tags || [], () => accountId);
+  const enabledBox = h('input', { type: 'checkbox', role: 'switch', checked: true });
+
+  accountSel.addEventListener('change', () => {
+    accountId = Number(accountSel.value);
+    for (const n of all()) n.reset();
+    draw();
+  });
+
+  const form = h(
+    'form',
+    {
+      class: 'chain-form',
+      onsubmit: async (ev) => {
+        ev.preventDefault();
+        errorBox.textContent = '';
+        const nodes = all();
+        const missing = nodes.find((n) => !n.value());
+        if (missing) {
+          select(missing);
+          errorBox.textContent = missing === root ? 'Pick the trigger workflow.' : `Pick a workflow for step ${nodes.indexOf(missing) + 1}.`;
+          return;
+        }
+        // A required input left empty in a step that isn't shown: show it, so the browser can point at it.
+        const invalid = nodes.find((n) => n.card.querySelector(':invalid'));
+        if (invalid && invalid !== selected) {
+          select(invalid);
+          return form.reportValidity();
+        }
+        const steps = nodes.map((n) => ({ ...n.value(), parent: n.parent ? nodes.indexOf(n.parent) : null }));
+        submit.disabled = true;
+        const body = { name: nameInput.value, steps, tags: tags.value() };
+        try {
+          if (editing) {
+            await api(`/chains/${chain.id}`, { method: 'PATCH', body });
+            toast('Saved');
+            scheduleChanged();
+            location.hash = `#/chain/${chain.id}`;
+          } else {
+            const { chain: created } = await api('/chains', { method: 'POST', body: { ...body, account_id: accountId, enabled: enabledBox.checked } });
+            toast('Chain created');
+            scheduleChanged();
+            location.hash = `#/chain/${created.id}`;
+          }
+        } catch (e) {
+          errorBox.textContent = e.message;
+        } finally {
+          submit.disabled = false;
+        }
+      },
+    },
+    h(
+      'div',
+      { class: 'page-head chain-form-head' },
+      h('h1', {}, editing ? `Edit ${chain.name}` : 'New chain'),
+      h('div', { class: 'actions' }, errorBox, !editing && h('label', { class: 'check' }, enabledBox, 'Enabled'), onCancel && h('button', { class: 'btn ghost', type: 'button', onclick: onCancel }, 'Cancel'), submit),
+    ),
+    h(
+      'div',
+      { class: `chain-top${editing ? '' : ' three'}` },
+      h('label', { class: 'field' }, h('span', {}, 'Name'), nameInput),
+      !editing && h('label', { class: 'field' }, h('span', {}, 'Organization'), accountSel),
+      h('div', { class: 'field' }, h('span', {}, 'Tags'), tags.box),
+    ),
+    graphBox,
+    editorBox,
+  );
+
+  if (editing && chain.steps.length) {
+    const nodes = [];
+    chain.steps.forEach((st, i) => {
+      const parent = i === 0 ? null : nodes[st.parent];
+      const n = makeNode(st, parent, i === 0 ? 'success' : st.when);
+      nodes.push(n);
+      if (parent) parent.kids.push(n);
+    });
+    root = nodes[0];
+  } else {
+    root = makeNode(prefill.repoId && prefill.workflowId ? { repo_id: prefill.repoId, workflow_id: prefill.workflowId } : {});
+  }
+  select(root);
+  return form;
 }
 
 boot();

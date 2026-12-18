@@ -6,6 +6,7 @@
 // alarm missed and re-arms the alarm every minute.
 
 import { DurableObject } from 'cloudflare:workers';
+import { tickChains } from './chainRunner.ts';
 import { armClock, runTick } from './dispatcher.ts';
 import type { Env } from './env.ts';
 
@@ -23,5 +24,19 @@ export class Clock extends DurableObject<Env> {
     } finally {
       await armClock(this.env, this);
     }
+  }
+
+  /** Chains' minute, on the instance named "chains", so it has its own request budget. */
+  async chains(now: number): Promise<void> {
+    await tickChains(this.env, now);
+  }
+}
+
+/** Check on chain steps gone quiet, in their own Durable Object call (see Clock.chains). Once a minute, from the cron tick. */
+export async function runChains(env: Env, now: number): Promise<void> {
+  try {
+    await env.CLOCK.get(env.CLOCK.idFromName('chains')).chains(now);
+  } catch (e) {
+    console.error('chains tick', e);
   }
 }

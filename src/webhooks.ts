@@ -1,5 +1,6 @@
 // GitHub App webhooks: installation lifecycle and workflow_run results.
 
+import { onRunFinished, onStepRun } from './chainRunner.ts';
 import { resumeAccount } from './dispatcher.ts';
 import type { Env } from './env.ts';
 import { type GhRun, publishRun, toRun } from './live.ts';
@@ -111,6 +112,14 @@ async function onWorkflowRun(env: Env, e: WorkflowRunEvent): Promise<void> {
   }
   if (typeof caches !== 'undefined') await caches.default.delete(new Request(`${env.APP_URL}/__cache/repo-actions-tz/${e.repository.id}`));
   if (e.action !== 'in_progress' && e.action !== 'completed') return;
+  // A step of a chain: record it, and once it's done, start the next step or finish.
+  // Any other finished run may be a chain's trigger.
+  try {
+    if (await onStepRun(env, r, e.action === 'completed')) return;
+    if (e.action === 'completed') await onRunFinished(env, e.repository.id, r);
+  } catch (err) {
+    console.error('chain step', err);
+  }
   // Only runs we dispatched have a row; for every other run this matches nothing.
   const row = await env.DB.prepare(
     `UPDATE runs SET status = ?, conclusion = ?, html_url = COALESCE(html_url, ?),

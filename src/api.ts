@@ -13,6 +13,8 @@ import { type GhRun, toRun } from './live.ts';
 import { EditError, type WorkflowChange, applyChange } from './workflowEdit.ts';
 import { type FlowJob, type GhCron, type WorkflowInput, dispatchInfo, flowJobs, ghCrons, listDispatchable, listWorkflows } from './workflows.ts';
 import { changedInputs, parseJson, validTags } from './scheduleLabels.ts';
+import { MAX_STEPS, type Step, WHENS, type When, stepsLine, treeProblem } from './chains.ts';
+import { type ChainRow, parseSteps, runChainNow as startRunNow } from './chainRunner.ts';
 
 const MAX_INPUTS = 25;
 
@@ -67,6 +69,15 @@ export async function handleApi(req: Request, env: Env, url: URL): Promise<Respo
     if (method === 'DELETE') return deleteSchedule(env, access, id);
   }
   if ((m = /^\/schedules\/(\d+)\/run$/.exec(path)) && method === 'POST') return runNow(env, session, access, Number(m[1]));
+  if (path === '/chains' && method === 'GET') return listChains(env, access, url);
+  if (path === '/chains' && method === 'POST') return createChain(req, env, session, access);
+  if ((m = /^\/chains\/(\d+)$/.exec(path))) {
+    const id = Number(m[1]);
+    if (method === 'GET') return getChain(env, access, id);
+    if (method === 'PATCH') return updateChain(req, env, access, id);
+    if (method === 'DELETE') return deleteChain(env, access, id);
+  }
+  if ((m = /^\/chains\/(\d+)\/run$/.exec(path)) && method === 'POST') return runChainNow(env, session, access, Number(m[1]));
   if (path === '/destinations' && method === 'GET') return listDestinations(env, access);
   if (path === '/destinations' && method === 'POST') return createDestination(req, env, session, access);
   if (path === '/destinations/test' && method === 'POST') return testDestination(req, env, access);
@@ -977,16 +988,266 @@ async function testDestination(req: Request, env: Env, access: Access): Promise<
 async function listRuns(env: Env, access: Access, url: URL): Promise<Response> {
   const limit = Math.min(Number(url.searchParams.get('limit')) || 30, 100);
   const account = url.searchParams.get('account_id');
-  const rows = await env.DB.prepare(
-    `SELECT r.*, s.owner, s.repo, s.workflow_name
-       FROM runs r JOIN schedules s ON s.id = r.schedule_id
-      WHERE s.repo_id IN (SELECT value FROM json_each(?1))
-        AND (?2 IS NULL OR s.account_id = ?2)
-      ORDER BY r.dispatched_at DESC LIMIT ?3`,
+  const [rows, steps] = await env.DB.batch([
+    env.DB.prepare(
+      `SELECT r.*, s.owner, s.repo, s.workflow_name
+         FROM runs r JOIN schedules s ON s.id = r.schedule_id
+        WHERE s.repo_id IN (SELECT value FROM json_each(?1))
+          AND (?2 IS NULL OR s.account_id = ?2)
+        ORDER BY r.dispatched_at DESC LIMIT ?3`,
+    ).bind(accessibleIds(access), account ? Number(account) : null, limit),
+    // GitHub runs that were chain steps, so Activity can say which chain started them.
+    env.DB.prepare(
+      `SELECT st.workflow_run_id, st.step, json_array_length(r.steps_json) AS steps, r.chain_id, a.name AS chain_name
+         FROM chain_steps st JOIN chain_runs r ON r.id = st.run_id JOIN chains a ON a.id = r.chain_id
+        WHERE st.workflow_run_id IS NOT NULL AND st.triggered = 0 AND a.account_id IN (SELECT value FROM json_each(?1))
+          AND (?2 IS NULL OR a.account_id = ?2)
+        ORDER BY st.id DESC LIMIT 300`,
+    ).bind(JSON.stringify(access.accounts.map((a) => a.id)), account ? Number(account) : null),
+  ]);
+  return json({ runs: rows.results, chain_steps: steps.results });
+}
+
+// ---- chains ----
+
+const MAX_NAME = 80;
+
+/** Seen only by people who can see every repo it runs in. */
+function visibleChain(a: ChainRow, access: Access): boolean {
+  return access.accounts.some((x) => x.id === a.account_id) && parseSteps(a.steps_json).every((s) => access.repos.some((r) => r.id === s.repo_id));
+}
+
+function canChangeChain(a: { steps_json: string }, access: Access): boolean {
+  return parseSteps(a.steps_json).every((s) => access.repos.find((r) => r.id === s.repo_id)?.can_write);
+}
+
+interface ChainRunRow {
+  id: number;
+  chain_id: number;
+  kind: string;
+  started_at: number;
+  started_by: string | null;
+  steps_json: string;
+  status: string;
+  error: string | null;
+  completed_at: number | null;
+}
+
+interface ChainStepRow {
+  run_id: number;
+  step: number;
+  dispatched_at: number;
+  error: string | null;
+  workflow_run_id: number | null;
+  html_url: string | null;
+  status: string | null;
+  conclusion: string | null;
+  started_at: number | null;
+  completed_at: number | null;
+}
+
+function runApi(r: ChainRunRow, steps: ChainStepRow[]) {
+  const plan = parseSteps(r.steps_json);
+  return {
+    id: r.id,
+    kind: r.kind,
+    started_at: r.started_at,
+    started_by: r.started_by,
+    status: r.status,
+    error: r.error,
+    completed_at: r.completed_at,
+    // Every planned step, with its run if it got one; the others were skipped (or are still to come).
+    steps: plan.map((p, i) => {
+      const st = steps.find((x) => x.run_id === r.id && x.step === i);
+      return {
+        repo: p.repo,
+        workflow_name: p.workflow_name,
+        parent: p.parent,
+        when: p.when,
+        run: st
+          ? { error: st.error, workflow_run_id: st.workflow_run_id, html_url: st.html_url, status: st.status, conclusion: st.conclusion, dispatched_at: st.dispatched_at, started_at: st.started_at, completed_at: st.completed_at }
+          : null,
+      };
+    }),
+  };
+}
+
+function chainApi(a: ChainRow, access: Access, runs: ReturnType<typeof runApi>[]) {
+  const steps = parseSteps(a.steps_json);
+  return {
+    id: a.id,
+    account_id: a.account_id,
+    account: access.accounts.find((x) => x.id === a.account_id)?.login ?? '',
+    name: a.name,
+    steps,
+    steps_line: stepsLine(steps),
+    repo_ids: [...new Set(steps.map((s) => s.repo_id))],
+    trigger_branch: a.trigger_branch,
+    tags: parseJson(a.tags_json, []),
+    enabled: a.enabled === 1,
+    paused_reason: a.paused_reason,
+    can_write: canChangeChain(a, access),
+    runs,
+  };
+}
+
+/** The runs of these chains, newest first, at most `per` each, with their steps. */
+async function chainRuns(env: Env, ids: number[], per: number) {
+  if (!ids.length) return new Map<number, ReturnType<typeof runApi>[]>();
+  const runs = await env.DB.prepare(
+    `SELECT * FROM chain_runs r
+      WHERE r.chain_id IN (SELECT value FROM json_each(?1))
+        AND r.id IN (SELECT id FROM chain_runs x WHERE x.chain_id = r.chain_id ORDER BY x.id DESC LIMIT ?2)
+      ORDER BY r.id DESC`,
   )
-    .bind(accessibleIds(access), account ? Number(account) : null, limit)
-    .all();
-  return json({ runs: rows.results });
+    .bind(JSON.stringify(ids), per)
+    .all<ChainRunRow>();
+  const steps = runs.results.length
+    ? await env.DB.prepare(`SELECT * FROM chain_steps WHERE run_id IN (SELECT value FROM json_each(?))`).bind(JSON.stringify(runs.results.map((r) => r.id))).all<ChainStepRow>()
+    : { results: [] as ChainStepRow[] };
+  const out = new Map<number, ReturnType<typeof runApi>[]>();
+  for (const r of runs.results) out.set(r.chain_id, [...(out.get(r.chain_id) || []), runApi(r, steps.results)]);
+  return out;
+}
+
+async function listChains(env: Env, access: Access, url: URL): Promise<Response> {
+  const account = url.searchParams.get('account_id');
+  const rows = await env.DB.prepare(
+    `SELECT * FROM chains WHERE account_id IN (SELECT value FROM json_each(?1)) AND (?2 IS NULL OR account_id = ?2) ORDER BY name COLLATE NOCASE, id`,
+  )
+    .bind(JSON.stringify(access.accounts.map((a) => a.id)), account ? Number(account) : null)
+    .all<ChainRow>();
+  const shown = rows.results.filter((a) => visibleChain(a, access));
+  const runs = await chainRuns(env, shown.map((a) => a.id), 10);
+  return json({ chains: shown.map((a) => chainApi(a, access, runs.get(a.id) || [])) });
+}
+
+async function loadChain(env: Env, access: Access, id: number): Promise<ChainRow> {
+  const a = await env.DB.prepare(`SELECT * FROM chains WHERE id = ?`).bind(id).first<ChainRow>();
+  if (!a || !visibleChain(a, access)) throw new HttpError(404, 'Chain not found');
+  return a;
+}
+
+async function getChain(env: Env, access: Access, id: number): Promise<Response> {
+  const a = await loadChain(env, access, id);
+  const runs = await chainRuns(env, [a.id], 30);
+  return json({ chain: chainApi(a, access, runs.get(a.id) || []) });
+}
+
+function validChainName(v: unknown): string {
+  const name = typeof v === 'string' ? v.trim().replace(/\s+/g, ' ') : '';
+  if (!name) throw new HttpError(400, 'Give the chain a name');
+  if (name.length > MAX_NAME) throw new HttpError(400, `The name can be at most ${MAX_NAME} characters`);
+  return name;
+}
+
+/**
+ * The steps, checked: a tree (see treeProblem), each step in a repo of the
+ * chain's account that this person can push to, required inputs given.
+ * Every step after the trigger needs workflow_dispatch; the trigger doesn't, as
+ * it starts the chain by finishing (but then Run now can't start it).
+ */
+async function validSteps(env: Env, access: Access, accountId: number, v: unknown): Promise<Step[]> {
+  if (!Array.isArray(v) || !v.length) throw new HttpError(400, 'Add at least one step');
+  if (v.length > MAX_STEPS) throw new HttpError(400, `A chain can have at most ${MAX_STEPS} steps`);
+  const workflowsOf = new Map<number, Awaited<ReturnType<typeof listWorkflows>>>();
+  const steps: Step[] = [];
+  for (const [i, raw] of v.entries()) {
+    const o = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+    const at = i === 0 ? 'The trigger' : `Step ${i + 1}`;
+    const repo = access.repos.find((r) => r.id === Number(o.repo_id));
+    if (!repo) throw new HttpError(400, `${at}: repository not found, or the App is not installed on it`);
+    if (repo.account_id !== accountId) throw new HttpError(400, `${at}: ${repo.full_name} is in another account; a chain stays within one`);
+    if (!repo.can_write) throw new HttpError(403, `${at}: you need write access to ${repo.full_name}`);
+    if (!workflowsOf.has(repo.id)) {
+      const token = await installationToken(env, repo.installation_id);
+      workflowsOf.set(repo.id, await listWorkflows(env, token, repo.id, repo.owner, repo.name));
+    }
+    const wf = workflowsOf.get(repo.id)!.find((w) => w.id === Number(o.workflow_id) && w.state === 'active');
+    if (!wf) throw new HttpError(400, `${at}: that workflow isn't in ${repo.full_name}, or is disabled`);
+    if (i > 0 && !wf.dispatchable) throw new HttpError(400, `${at}: ${wf.name} in ${repo.full_name} has no workflow_dispatch trigger on the default branch`);
+    const inputs = wf.dispatchable ? validInputs(o.inputs) : {};
+    const missing = wf.dispatchable ? Object.entries(wf.inputs).filter(([k, x]) => x.required && x.default === null && !(k in inputs)) : [];
+    if (missing.length) throw new HttpError(400, `${at}: missing required input ${missing.map(([k]) => k).join(', ')}`);
+    const parent = i === 0 ? null : Number.isInteger(o.parent) ? (o.parent as number) : i - 1;
+    const when = (WHENS as string[]).includes(o.when as string) ? (o.when as When) : 'success';
+    steps.push({
+      repo_id: repo.id,
+      owner: repo.owner,
+      repo: repo.name,
+      workflow_id: wf.id,
+      workflow_path: wf.path,
+      workflow_name: wf.name,
+      ref: validRef(o.ref, repo.default_branch),
+      inputs,
+      ...(i === 0 && !wf.dispatchable ? { dispatchable: false } : {}),
+      parent,
+      when: i === 0 ? 'success' : when,
+    });
+  }
+  const problem = treeProblem(steps);
+  if (problem) throw new HttpError(400, problem);
+  return steps;
+}
+
+/** The columns that find a chain from its trigger's finished runs. */
+function triggerOf(steps: Step[]): [number, number, string] {
+  return [steps[0].repo_id, steps[0].workflow_id, steps[0].ref];
+}
+
+async function createChain(req: Request, env: Env, session: Session, access: Access): Promise<Response> {
+  const body = await readBody(req);
+  const accountId = Number(body.account_id);
+  if (!access.accounts.some((a) => a.id === accountId)) throw new HttpError(404, 'Unknown account');
+  const name = validChainName(body.name);
+  const tags = validTags(body.tags);
+  const steps = await validSteps(env, access, accountId, body.steps);
+  const enabled = body.enabled !== false;
+  const now = Date.now();
+  const row = await env.DB.prepare(
+    `INSERT INTO chains (account_id, name, steps_json, trigger_repo_id, trigger_workflow_id, trigger_branch, tags_json, enabled, created_by, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+  )
+    .bind(accountId, name, JSON.stringify(steps), ...triggerOf(steps), JSON.stringify(tags), enabled ? 1 : 0, session.user.id, now, now)
+    .first<{ id: number }>();
+  return getChain(env, access, row!.id).then((r) => new Response(r.body, { status: 201, headers: r.headers }));
+}
+
+async function updateChain(req: Request, env: Env, access: Access, id: number): Promise<Response> {
+  const a = await loadChain(env, access, id);
+  if (!canChangeChain(a, access)) throw new HttpError(403, 'You need write access to every repository this chain runs in');
+  const body = await readBody(req);
+  const name = body.name !== undefined ? validChainName(body.name) : a.name;
+  const tags = body.tags !== undefined ? JSON.stringify(validTags(body.tags)) : a.tags_json;
+  const steps = body.steps !== undefined ? await validSteps(env, access, a.account_id, body.steps) : parseSteps(a.steps_json);
+  const enabled = body.enabled !== undefined ? body.enabled === true : a.enabled === 1;
+  await env.DB.prepare(
+    `UPDATE chains SET name = ?1, steps_json = ?2, trigger_repo_id = ?3, trigger_workflow_id = ?4, trigger_branch = ?5, tags_json = ?6, enabled = ?7,
+            pause_kind = CASE WHEN ?7 THEN NULL ELSE 'user' END, paused_reason = CASE WHEN ?7 THEN NULL ELSE paused_reason END, updated_at = ?8
+      WHERE id = ?9`,
+  )
+    .bind(name, JSON.stringify(steps), ...triggerOf(steps), tags, enabled ? 1 : 0, Date.now(), id)
+    .run();
+  return getChain(env, access, id);
+}
+
+async function deleteChain(env: Env, access: Access, id: number): Promise<Response> {
+  const a = await loadChain(env, access, id);
+  if (!canChangeChain(a, access)) throw new HttpError(403, 'You need write access to every repository this chain runs in');
+  await env.DB.prepare(`DELETE FROM chains WHERE id = ?`).bind(id).run();
+  return json({ ok: true });
+}
+
+async function runChainNow(env: Env, session: Session, access: Access, id: number): Promise<Response> {
+  const a = await loadChain(env, access, id);
+  if (!canChangeChain(a, access)) throw new HttpError(403, 'You need write access to every repository this chain runs in');
+  const trigger = parseSteps(a.steps_json)[0];
+  if (trigger?.dispatchable === false) throw new HttpError(400, `${trigger.workflow_name} has no workflow_dispatch trigger, so Exectly can’t start it; the chain starts when it finishes`);
+  const runId = await startRunNow(env, a, session.user.login);
+  if (runId === null) throw new HttpError(409, 'It’s still running; start it again once this run has finished');
+  const run = await env.DB.prepare(`SELECT status, error FROM chain_runs WHERE id = ?`).bind(runId).first<{ status: string; error: string | null }>();
+  if (run?.status === 'failed') throw new HttpError(502, run.error || 'The trigger could not be started');
+  return json({ ok: true, run_id: runId });
 }
 
 /** The figures' scope from the query: one account, repo or workflow, or everything (null). */
