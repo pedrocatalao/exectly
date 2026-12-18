@@ -1421,7 +1421,7 @@ async function renderHome(seq, sel, force = false) {
       const tiles = statTiles(stats, upNext);
       tilesSlot.replaceChildren(tiles);
       // GitHub's own cron figures need GitHub, so they come after.
-      api('/stats/github' + q).then(({ github }) => current() && githubTurns(tiles, github), () => {});
+      api('/stats/github' + q).then(({ github, days }) => current() && githubTurns(tiles, github, days), () => {});
     } catch (e) {
       if (current() && e.message !== 'Signed out') toast(e.message, 'bad');
     }
@@ -2237,18 +2237,32 @@ function tile(k, v, s, tagEl) {
   return h('div', { class: 'tile' }, title, h('div', { class: 'v' }, v), h('div', { class: 's' }, s));
 }
 
-/** The figures for what's selected: runs and how many succeeded, what's up next (the home's own card), and the delays. */
+/**
+ * The figures for what's selected: runs and how many succeeded, what's up next
+ * (the home's own card), Exectly.at's delay and dispatch failures taking turns,
+ * and GitHub cron's delay and missed runs taking turns with them (githubTurns
+ * fills them in once GitHub has answered).
+ */
 function statTiles(s, upNext) {
   const finished = (s.succeeded || 0) + (s.failed || 0);
+  const ours = tile('Avg. delay', '', '', tag('Exectly.at', 'exectly'));
+  const theirs = tile('Avg. delay', '', '', tag('GitHub cron'));
   const tiles = h(
     'div',
     { class: 'tiles' },
     tile('Runs', s.runs || 0, finished ? `${Math.round((100 * s.succeeded) / finished)}% succeeded · last ${s.days} days` : `last ${s.days} days`),
     upNext,
-    tile('Avg. delay', delay(s.avg_delay_ms), s.max_delay_ms == null ? 'due → dispatched' : `worst ${delay(s.max_delay_ms)}`, tag('Exectly.at', 'exectly')),
-    tile('Dispatch failures', s.dispatch_failed || 0, 'refused by GitHub', tag('Exectly.at', 'exectly')),
+    ours,
+    theirs,
   );
-  tiles._stats = s;
+  takeTurns(ours, [
+    ['Avg. delay', delay(s.avg_delay_ms), s.max_delay_ms == null ? 'due → dispatched' : `worst ${delay(s.max_delay_ms)}`],
+    ['Dispatch failures', String(s.dispatch_failed || 0), 'refused by GitHub'],
+  ]);
+  takeTurns(theirs, [
+    ['Avg. delay', '…', 'asking GitHub'],
+    ['Missed runs', '…', 'asking GitHub'],
+  ]);
   cardLoop(tiles);
   return tiles;
 }
@@ -2327,23 +2341,23 @@ function lateShort(ms) {
 }
 
 /**
- * While GitHub's own cron ran these workflows recently (`g`, see cronSummary),
- * Exectly's card takes turns between its delay and its dispatch failures, and
- * the last card is GitHub's: its delay, then the runs it missed.
+ * GitHub cron's card, once GitHub has answered (`g`, see cronSummary): how late
+ * its own cron started the selection's workflows over the last `days`, and the
+ * runs it skipped. It keeps in step with Exectly.at's card next to it.
  */
-function githubTurns(tiles, g) {
-  if (!g) return;
-  const s = tiles._stats;
-  const [, , ours, theirs] = tiles.children;
-  takeTurns(ours, [
-    ['Avg. delay', delay(s.avg_delay_ms), s.max_delay_ms == null ? 'due → dispatched' : `worst ${delay(s.max_delay_ms)}`],
-    ['Dispatch failures', String(s.dispatch_failed || 0), 'refused by GitHub'],
-  ]);
-  theirs.querySelector('.tag').replaceWith(tag('GitHub cron'));
-  takeTurns(theirs, [
-    ['Avg. delay', h('span', { class: 'warn-text' }, lateShort(g.avg_late_ms)), `over ${g.runs} runs`],
-    ['Missed runs', h('span', { class: 'warn-text' }, g.due ? `${Math.round((100 * g.skipped) / g.due)}%` : '—'), `${g.skipped} of ${g.due} skipped`],
-  ]);
+function githubTurns(tiles, g, days) {
+  const theirs = tiles.children[3];
+  const none = `no GitHub cron runs in ${days} days`;
+  theirs._faces = g
+    ? [
+        ['Avg. delay', h('span', { class: 'warn-text' }, lateShort(g.avg_late_ms)), `over ${g.runs} runs · last ${days} days`],
+        ['Missed runs', h('span', { class: 'warn-text' }, g.due ? `${Math.round((100 * g.skipped) / g.due)}%` : '—'), `${g.skipped} of ${g.due} skipped`],
+      ]
+    : [
+        ['Avg. delay', '—', none],
+        ['Missed runs', '—', none],
+      ];
+  showFace(theirs, tiles.children[2]._face);
 }
 
 /** How long an icon button's symbol glows after a click (see .glow in style.css). */

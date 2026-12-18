@@ -156,17 +156,14 @@ export interface CronSummary {
   last_at: number;
 }
 
-/** How long after GitHub's last cron run its figures are still shown. */
-export const CRON_NEWS_MS = 15 * 86_400_000;
-
 /**
  * Adds up GitHub's cron histories of several workflows. Nothing to say if
- * none was measured, or if GitHub's last cron run is older than `CRON_NEWS_MS`.
+ * none of their runs was measured.
  */
-export function cronSummary(histories: CronHistory[], now: number): CronSummary | null {
+export function cronSummary(histories: CronHistory[]): CronSummary | null {
   const lates = histories.flatMap((h) => h.runs.flatMap((r) => (r.late_ms === null ? [] : [r.late_ms])));
   const lastAt = Math.max(0, ...histories.flatMap((h) => h.runs.map((r) => r.created_at)));
-  if (!lates.length || now - lastAt > CRON_NEWS_MS) return null;
+  if (!lates.length) return null;
   return {
     runs: lates.length,
     avg_late_ms: lates.reduce((a, b) => a + b, 0) / lates.length,

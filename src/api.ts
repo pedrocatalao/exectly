@@ -995,38 +995,82 @@ function statsScope(url: URL): [number | null, number | null, number | null] {
   return [n('account_id'), n('repo_id'), n('workflow_id')];
 }
 
-/** At most this many scheduled workflows are read from GitHub for its cron figures. */
-const GITHUB_STATS_WORKFLOWS = 20;
+/** The days the cards' figures cover: Exectly's runs and GitHub's own cron runs alike. */
+const STATS_DAYS = 30;
+/** At most this many workflows are read from GitHub for its cron figures, one request each. */
+const GITHUB_STATS_WORKFLOWS = 25;
+/** Workflow files read at older commits, for workflows whose cron has since moved here. */
+const GITHUB_STATS_FILES = 10;
 
 /**
- * How GitHub's own cron ran the workflows that are scheduled here now: their
- * average lateness and skipped due times, while its last run is recent
- * (see cronSummary). `null` when there's nothing recent to compare.
+ * How GitHub's own cron ran the selection's workflows over the last STATS_DAYS:
+ * every workflow whose file has a cron now, and the ones scheduled here, whose
+ * GitHub cron runs from before the move still count while they're in the window.
+ * `null` when GitHub ran none of them from cron in that time.
  */
 async function githubStats(env: Env, access: Access, url: URL): Promise<Response> {
-  const rows = await env.DB.prepare(
-    `SELECT DISTINCT repo_id, workflow_id, workflow_path FROM schedules
-      WHERE repo_id IN (SELECT value FROM json_each(?1))
-        AND (?2 IS NULL OR account_id = ?2)
-        AND (?3 IS NULL OR repo_id = ?3)
-        AND (?4 IS NULL OR workflow_id = ?4)
-      LIMIT ${GITHUB_STATS_WORKFLOWS}`,
-  )
-    .bind(accessibleIds(access), ...statsScope(url))
-    .all<{ repo_id: number; workflow_id: number; workflow_path: string }>();
+  const [accountId, repoId] = statsScope(url);
+  const repos = access.repos.filter((r) => (accountId === null || r.account_id === accountId) && (repoId === null || r.id === repoId));
+  const ids = JSON.stringify(repos.map((r) => r.id));
+  const [withCron, scheduled] = await env.DB.batch([
+    // The crons as last read from each file (see listWorkflows).
+    env.DB.prepare(
+      `SELECT repo_id, path, json_extract(triggers_json, '$.crons') AS crons FROM workflow_cache
+        WHERE repo_id IN (SELECT value FROM json_each(?1)) AND json_array_length(json_extract(triggers_json, '$.crons')) > 0
+        ORDER BY repo_id, path`,
+    ).bind(ids),
+    env.DB.prepare(`SELECT DISTINCT repo_id, workflow_path AS path FROM schedules WHERE repo_id IN (SELECT value FROM json_each(?1)) ORDER BY repo_id, path`).bind(ids),
+  ]);
+  const targets = new Map<string, { repo: RepoAccess; path: string; crons: string[] | null }>();
+  for (const w of withCron.results as { repo_id: number; path: string; crons: string }[]) {
+    targets.set(`${w.repo_id}:${w.path}`, { repo: findRepo(access, w.repo_id), path: w.path, crons: JSON.parse(w.crons) });
+  }
+  for (const w of scheduled.results as { repo_id: number; path: string }[]) {
+    const key = `${w.repo_id}:${w.path}`;
+    if (!targets.has(key)) targets.set(key, { repo: findRepo(access, w.repo_id), path: w.path, crons: null });
+  }
+  const since = Date.now() - STATS_DAYS * 86_400_000;
+  const files = { left: GITHUB_STATS_FILES };
   const histories = await Promise.all(
-    rows.results.map((w) =>
-      githubCronRuns(env, findRepo(access, w.repo_id), w.workflow_id, w.workflow_path).catch((e) => {
+    [...targets.values()].slice(0, GITHUB_STATS_WORKFLOWS).map((t) =>
+      cronRunsSince(env, t.repo, t.path, t.crons, since, files).catch((e) => {
         console.error('GitHub cron runs', e);
         return null;
       }),
     ),
   );
-  return json({ github: cronSummary(histories.filter((h): h is CronHistory => h !== null), Date.now()) });
+  return json({ days: STATS_DAYS, github: cronSummary(histories.filter((h): h is CronHistory => h !== null)) });
+}
+
+/**
+ * The runs GitHub started from a workflow's own cron since `since`. A workflow
+ * that still has a cron is measured against it (one request); one whose cron
+ * moved here, against the file at each run's commit, up to `files.left` reads
+ * shared by the whole request. Cached a minute per workflow.
+ */
+async function cronRunsSince(env: Env, repo: RepoAccess, path: string, crons: string[] | null, since: number, files: { left: number }): Promise<CronHistory> {
+  const cache = typeof caches === 'undefined' ? null : caches.default;
+  const key = new Request(`${env.APP_URL}/__cache/cron-since/${repo.id}/${encodeURIComponent(path)}/${crons ? 'now' : 'at'}`);
+  const hit = cache && (await cache.match(key));
+  if (hit) return hit.json();
+
+  const token = await installationToken(env, repo.installation_id);
+  const base = `/repos/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.name)}`;
+  const file = encodeURIComponent(path.split('/').pop() || path); // GitHub takes the file name in place of the id
+  const created = encodeURIComponent(`>=${new Date(since).toISOString()}`);
+  const list = await gh<{ workflow_runs: GhRun[] }>(token, 'GET', `${base}/actions/workflows/${file}/runs?event=schedule&per_page=${CRON_RUNS}&created=${created}`);
+  const runs = list.workflow_runs.map((r) => ({ ...toRun(r), head_sha: r.head_sha }));
+  const shas = [...new Set(runs.map((r) => r.head_sha).filter((s): s is string => !!s))];
+  const cronsAt = crons
+    ? new Map(shas.map((sha) => [sha, crons] as const))
+    : new Map(await Promise.all(shas.filter(() => files.left-- > 0).map(async (sha) => [sha, await cronsAtCommit(env, token, repo, path, sha)] as const)));
+  const data = cronHistory(runs, cronsAt);
+  if (cache) await cache.put(key, new Response(JSON.stringify(data), { headers: { 'cache-control': `max-age=${CRON_RUNS_CACHE_SECONDS}` } }));
+  return data;
 }
 
 async function stats(env: Env, access: Access, url: URL): Promise<Response> {
-  const days = Math.min(Number(url.searchParams.get('days')) || 7, 30);
+  const days = Math.min(Number(url.searchParams.get('days')) || STATS_DAYS, 30);
   const since = Date.now() - days * 86_400_000;
   const row = await env.DB.prepare(
     `SELECT COUNT(*) AS runs,
