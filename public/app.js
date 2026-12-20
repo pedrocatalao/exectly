@@ -771,7 +771,7 @@ async function renderHome(seq, sel, force = false) {
   let activePane = null; // 'nav' | 'wfs' | 'runs', once a key picks one
   let navCol = 'orgs'; // the left pane's column the arrows move in
   let runKey = null; // the run picked in the activity table, by the arrows or a click (it waves like a selection)
-  let revealClick = false; // an entry was clicked: once it's picked, scroll it fully into view
+  let clicked = null; // { el, key, pane }: the entry a click landed on, shown whole once the click is done
   let hashAtDown = ''; // the hash when it was pressed: a click that changes it picks through the hash, later
   /** Select from a key: no history entry. */
   const kbSelect = (next) => {
@@ -790,9 +790,19 @@ async function renderHome(seq, sel, force = false) {
     const el =
       activePane === 'nav' ? navPane.querySelector(`.col.${navCol} .nav-item.on`) : activePane === 'wfs' ? wfList.querySelector('.wf-item.on') : activePane === 'runs' ? tbody.querySelector('tr.kbd-cursor') : null;
     if (!scroll) return;
-    // The activity table's column headers stick over the top rows, so a row stops below them.
-    if (el && activePane === 'runs') el.style.scrollMarginTop = `${tbody.previousElementSibling?.offsetHeight || 0}px`;
-    el?.scrollIntoView({ block: 'nearest', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+    // At once, not smoothly: a held arrow key moves the cursor faster than a smooth scroll can follow.
+    if (el) showWhole(el);
+  };
+  const entryKey = (el) => el.dataset.key || el.getAttribute('href') || '';
+  /** The entry a click landed on, shown whole: its list scrolls up or down just enough, nothing else moves. */
+  const showClicked = () => {
+    const c = clicked;
+    clicked = null;
+    if (!c) return;
+    showCursor(false);
+    // Drawn again since the click? The same entry, by its key.
+    const el = c.el.isConnected ? c.el : [...c.pane.querySelectorAll(ENTRY)].find((x) => entryKey(x) === c.key);
+    if (el) showWhole(el);
   };
   const activate = (pane) => {
     root.classList.add('kbd');
@@ -903,16 +913,16 @@ async function renderHome(seq, sel, force = false) {
     // before the click lands, and the click would pick whatever moved there. Once it has landed and
     // picked an entry, that entry scrolls fully into view (a switch, a button or a link scrolls nothing).
     const control = ev.target.closest('a:not(.nav-item), button, input, select, label');
-    revealClick = !control && Boolean(ev.target.closest('.nav-item, .wf-item, tbody tr[data-key]'));
+    const entry = !control && ev.target.closest(ENTRY);
+    clicked = entry ? { el: entry, key: entryKey(entry), pane } : null;
     hashAtDown = location.hash;
     showCursor(false);
   };
   const onClickDone = () => {
     // A click that changed the hash is picked a moment later, and select() reveals it then: scrolling
     // now would go to the old cursor. One that didn't (a run row, or what was picked already) is here now.
-    if (!revealClick || location.hash !== hashAtDown) return;
-    revealClick = false;
-    requestAnimationFrame(() => showCursor());
+    if (!clicked || location.hash !== hashAtDown) return;
+    requestAnimationFrame(showClicked);
   };
   const autoPick = (items) => {
     if (!armed || !needle()) return;
@@ -1680,10 +1690,7 @@ async function renderHome(seq, sel, force = false) {
         drawAutoPanel();
       }
       drawRuns(scope || searched || retagged || prev.status !== sel.status || prev.chain !== sel.chain || prev.show !== sel.show);
-      if (revealClick) {
-        revealClick = false;
-        requestAnimationFrame(() => showCursor());
-      }
+      if (clicked) requestAnimationFrame(showClicked);
       // The figures follow the org and repo; arrow keys can step through several, so they wait a moment.
       if (prev.org !== sel.org || prev.repo !== sel.repo) {
         drawUpNext();
@@ -3163,6 +3170,28 @@ function mergeRun(data, run) {
     w.id === run.workflow_id && (!w.last_run || w.last_run.id === run.id || w.last_run.created_at <= run.created_at) ? { ...w, last_run: run } : w,
   );
   return { ...data, runs, workflows };
+}
+
+/** What a click in a pane picks: an org or repo, a workflow, a run. */
+const ENTRY = '.nav-item, .wf-item, tbody tr[data-key]';
+
+/**
+ * `el` shown whole in the list it scrolls in: cut off at the top, the list scrolls up just enough;
+ * at the bottom, down just enough (a tall one shows its top). Only that list moves, never the page.
+ */
+function showWhole(el) {
+  let box = el.parentElement;
+  while (box && box !== document.body && !(box.scrollHeight > box.clientHeight && /auto|scroll/.test(getComputedStyle(box).overflowY))) box = box.parentElement;
+  // No list of its own (a narrow screen, where the page scrolls): the page, the same way.
+  if (!box || box === document.body) return el.scrollIntoView({ block: 'nearest' });
+  const r = el.getBoundingClientRect();
+  const b = box.getBoundingClientRect();
+  // A table's column headers stick over its top rows: a row stops below them.
+  const head = el.matches('tr') ? el.closest('table')?.tHead?.offsetHeight || 0 : 0;
+  const top = b.top + box.clientTop + head;
+  const bottom = b.top + box.clientTop + box.clientHeight;
+  if (r.top < top) box.scrollTop -= top - r.top;
+  else if (r.bottom > bottom) box.scrollTop += Math.min(r.bottom - bottom, r.top - top);
 }
 
 /** Two reads of a repo's workflows and runs that say the same (when they were read aside). */

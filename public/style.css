@@ -492,6 +492,16 @@ main:has(> .home) { padding: 1rem 1.25rem 1.25rem; }
 /* The panes fill the window below the figures, each scrolling on its own. */
 .home { display: flex; flex-direction: column; height: calc(100dvh - var(--top-h) - 2.25rem); min-height: 34rem; }
 .home .tiles { margin-bottom: 0.85rem; }
+/* The top bar, the figures, the panes and the footer fit the window together: nothing scrolls the
+   page, so the top bar can't be scrolled away. (A window too short for the panes still scrolls.) */
+@media (min-width: 761px) {
+  /* At least what the panes need (the top bar, 34rem of figures and panes, the footer): a shorter window scrolls. */
+  body:has(.home) { height: max(100dvh, calc(var(--top-h) + 34rem + 2.25rem + 4rem)); }
+  body:has(.home) #app { display: flex; flex-direction: column; min-height: 0; }
+  body:has(.home) .layout { flex: 1; min-height: 0; width: 100%; display: flex; flex-direction: column; }
+  main:has(> .home) { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .home { flex: 1; height: auto; }
+}
 /* Eight columns with the cards' gap: the left pane takes two, so it lines up with the first card
    (a quarter of the row), and the workflows and the activity take three each, half the rest. */
 .panes { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 0.75rem; }
