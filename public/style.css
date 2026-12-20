@@ -168,6 +168,10 @@ input[type='checkbox'].paused-warn:not(:checked) { background: var(--running); }
 }
 .user { display: flex; align-items: center; gap: 0.45rem; color: var(--text); font-weight: 500; }
 .user img { width: 22px; height: 22px; border-radius: 50%; }
+button.user { background: none; border: 0; padding: 0.2rem 0.35rem; margin: -0.2rem -0.35rem; border-radius: 6px; font: inherit; cursor: pointer; }
+button.user:hover { background: color-mix(in srgb, var(--text) 6%, transparent); }
+.account-who { display: flex; align-items: center; gap: 0.45rem; flex-wrap: wrap; }
+.account-who img { width: 22px; height: 22px; border-radius: 50%; }
 .top form { margin: 0; }
 
 .layout { max-width: var(--page-max); margin: 0 auto; }
@@ -304,6 +308,15 @@ html:not(.signed-in) #app > .boot { display: none; }
 .lp-faq summary::after { content: '+'; position: absolute; right: 0.25rem; top: 0.85rem; font-size: 1.25rem; font-weight: 400; color: var(--muted); }
 .lp-faq details[open] summary::after { content: '−'; }
 .lp-faq details p { margin: 0 0 1rem; color: var(--muted); line-height: 1.6; }
+/* privacy.html */
+.legal { padding-top: 2rem; }
+.legal h1 { font-size: 2rem; letter-spacing: -0.02em; margin: 0 0 0.75rem; }
+.legal h2 { font-size: 1.1rem; margin: 2rem 0 0.5rem; text-align: left; }
+.legal p, .legal li { color: var(--muted); line-height: 1.6; }
+.legal p { margin: 0 0 0.75rem; }
+.legal ul { margin: 0 0 0.75rem; padding-left: 1.25rem; }
+.legal li + li { margin-top: 0.3rem; }
+.legal strong { color: var(--text); }
 
 @media (max-width: 820px) {
   .lp-hero { grid-template-columns: 1fr; gap: 2.5rem; padding-top: 2.5rem; }

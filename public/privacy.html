@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Privacy · Exectly.at</title>
+    <meta name="description" content="What Exectly.at keeps about you and your GitHub accounts, for how long, and how to delete it." />
+    <link rel="canonical" href="https://exectly.at/privacy" />
+    <meta name="theme-color" content="#16181d" />
+    <link rel="icon" href="/favicon.ico" sizes="48x48" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <main class="landing">
+      <header class="lp-nav">
+        <a class="lp-brand" href="/"><img src="/logo.png" alt="" width="52" height="52" />Exectly.at</a>
+        <a class="btn small" href="/">Open Exectly.at</a>
+      </header>
+
+      <!-- The periods here are the ones in src/retention.ts and src/auth.ts: change both together. -->
+      <article class="lp-faq legal">
+        <h1>Privacy</h1>
+        <p>What Exectly.at keeps about you and your GitHub accounts, for how long, and how to delete it. Last changed on 20 December 2026.</p>
+
+        <h2>About you</h2>
+        <p>When you sign in with GitHub, Exectly keeps your GitHub user id, login, name and avatar, and when you last signed in.</p>
+        <p>
+          While you're signed in, it also keeps your sign-in: a GitHub token, encrypted, used to ask GitHub which repositories you can see and
+          to change a workflow file when you ask, and the list of those repositories, read again every few minutes.
+        </p>
+
+        <h2>About the accounts where the App is installed</h2>
+        <ul>
+          <li>The account's login and avatar.</li>
+          <li>The schedules and chains you set up, with their inputs, tags and branches.</li>
+          <li>Slack and Google Chat links for notifications, encrypted. Exectly only ever shows their last characters.</li>
+          <li>A record of each run Exectly started, and of each chain run: when it was due, when it started and how it ended.</li>
+          <li>Copies of what it read from GitHub, so pages load fast: the triggers and inputs of workflow files, and the jobs of a run.</li>
+        </ul>
+        <p>Exectly doesn't keep your code, your run logs or your secrets.</p>
+
+        <h2>For how long</h2>
+        <ul>
+          <li>Your sign-in: 30 days, or until you sign out.</li>
+          <li>You: until 12 months after you last signed in, or until you delete your data.</li>
+          <li>Runs and chain runs: 30 days.</li>
+          <li>Copies of what Exectly read from GitHub: 30 days, then it reads them again if they're needed.</li>
+          <li>
+            An account's schedules, chains and notification channels: while the App is installed on it. They're deleted 30 days after the App
+            is uninstalled; installing it again before that brings them back.
+          </li>
+        </ul>
+
+        <h2>Cookies</h2>
+        <p>
+          One cookie keeps you signed in, and another lasts the 10 minutes of signing in. Nothing else: no analytics, no tracking, no ads. To
+          show the project's stars, your browser asks GitHub for them.
+        </p>
+
+        <h2>Who else handles it</h2>
+        <ul>
+          <li>Cloudflare, which runs Exectly and its database.</li>
+          <li>GitHub, for signing in and for everything Exectly does in your repositories.</li>
+          <li>Slack and Google Chat, only for the messages you set up.</li>
+        </ul>
+
+        <h2>Deleting your data</h2>
+        <p>
+          In Exectly, click your name at the top right, then <strong>Delete my data</strong>. Exectly forgets you, signs you out everywhere and
+          takes back the access you gave it on GitHub.
+        </p>
+        <p>
+          Schedules, chains and channels belong to their GitHub account. To delete them, uninstall the App from the account, in the account's
+          settings on GitHub under Applications: they're deleted 30 days later.
+        </p>
+
+        <h2>Questions</h2>
+        <p>Write to <a href="mailto:privacy@exectly.at">privacy@exectly.at</a>.</p>
+      </article>
+    </main>
+    <footer class="site-footer">
+      <div class="site-footer-inner">
+        <span>Exectly.at · Run your GitHub workflows exactly how and when you want</span>
+        <nav aria-label="Exectly.at on GitHub">
+          <a href="https://github.com/pedrocatalao/exectly">Source on GitHub</a>
+          <a href="https://github.com/pedrocatalao/exectly/issues">Issues</a>
+          <a href="https://github.com/apps/exectly-at">GitHub App</a>
+          <a href="/privacy">Privacy</a>
+        </nav>
+      </div>
+    </footer>
+  </body>
+</html>

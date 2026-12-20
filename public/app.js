@@ -534,8 +534,8 @@ function shell({ status, search } = {}, ...content) {
         { class: 'top-right' },
         status,
         h(
-          'a',
-          { class: 'user', href: `https://github.com/${me.user.login}`, target: '_blank', rel: 'noopener' },
+          'button',
+          { class: 'user', type: 'button', title: 'Your account', onclick: () => accountDialog(me.user) },
           avatar(me.user.avatar_url),
           h('span', {}, me.user.login),
         ),
@@ -1856,6 +1856,38 @@ function ask({ title, body, buttons, dismiss = 'Cancel' }) {
     document.body.append(dialog);
     dialog.showModal();
   });
+}
+
+/** Who's signed in: their GitHub profile, what Exectly keeps about them, and "Delete my data". */
+async function accountDialog(user) {
+  const answer = await ask({
+    title: 'Your account',
+    body: [
+      h('p', { class: 'account-who' }, avatar(user.avatar_url), h('strong', {}, user.login), ' · ', h('a', { href: `https://github.com/${user.login}`, target: '_blank', rel: 'noopener' }, 'GitHub profile ↗')),
+      h('p', { class: 'muted' }, 'Exectly keeps your GitHub login, name and avatar, and your sign-in while it lasts. ', h('a', { href: '/privacy' }, 'What Exectly keeps, and for how long'), '.'),
+    ],
+    buttons: [{ key: 'delete', label: 'Delete my data', cls: 'danger' }],
+    dismiss: 'Close',
+  });
+  if (answer !== 'delete') return;
+  const sure = await ask({
+    title: 'Delete your data?',
+    body: [
+      h('p', {}, 'Exectly forgets you and signs you out everywhere, and takes back the access you gave it on GitHub.'),
+      h('p', { class: 'muted' }, 'Schedules, chains and channels belong to their GitHub account, not to you, so they stay. To delete those, uninstall the App from the account: they go 30 days later.'),
+    ],
+    buttons: [{ key: 'delete', label: 'Delete my data', cls: 'danger' }],
+  });
+  if (sure !== 'delete') return;
+  try {
+    await api('/me', { method: 'DELETE' });
+  } catch (e) {
+    toast(e.message, 'bad');
+    return;
+  }
+  forgetActions();
+  rememberSignedIn(false);
+  location.href = '/';
 }
 
 /** Delete a chain, after asking. Calls `gone` once it's deleted. */

@@ -4,4 +4,8 @@
     <loc>https://exectly.at/</loc>
     <changefreq>weekly</changefreq>
   </url>
+  <url>
+    <loc>https://exectly.at/privacy</loc>
+    <changefreq>monthly</changefreq>
+  </url>
 </urlset>

@@ -70,7 +70,7 @@ async function onInstallation(env: Env, e: InstallationEvent, now: number): Prom
         `INSERT INTO accounts (id, login, type, avatar_url, installation_id, suspended, created_at, updated_at)
          VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6, ?6)
          ON CONFLICT(id) DO UPDATE SET login = excluded.login, avatar_url = excluded.avatar_url,
-           installation_id = excluded.installation_id, suspended = 0, updated_at = excluded.updated_at`,
+           installation_id = excluded.installation_id, suspended = 0, uninstalled_at = NULL, updated_at = excluded.updated_at`,
       )
         .bind(account.id, account.login, account.type, account.avatar_url, id, now)
         .run();
@@ -81,7 +81,8 @@ async function onInstallation(env: Env, e: InstallationEvent, now: number): Prom
       const deleted = e.action === 'deleted';
       await env.DB.batch([
         deleted
-          ? env.DB.prepare(`UPDATE accounts SET installation_id = NULL, updated_at = ? WHERE id = ? AND installation_id = ?`).bind(now, account.id, id)
+          ? // Its data is deleted 30 days from now, unless the App is installed again (see retention.ts).
+            env.DB.prepare(`UPDATE accounts SET installation_id = NULL, uninstalled_at = ?1, updated_at = ?1 WHERE id = ?2 AND installation_id = ?3`).bind(now, account.id, id)
           : env.DB.prepare(`UPDATE accounts SET suspended = 1, updated_at = ? WHERE id = ? AND installation_id = ?`).bind(now, account.id, id),
         env.DB.prepare(
           `UPDATE schedules SET enabled = 0, next_run_at = NULL, pause_kind = ?1, paused_reason = ?2, updated_at = ?3

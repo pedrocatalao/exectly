@@ -1,10 +1,9 @@
 // The per-minute tick: find due schedules, claim them, dispatch, record.
 
-import { MAX_DISPATCHES_PER_TICK, RUN_RETENTION_DAYS, type Env } from './env.ts';
+import { MAX_DISPATCHES_PER_TICK, type Env } from './env.ts';
 import { CronError, nextRun, parseCron } from './cron.ts';
 import { type DispatchResult, GitHubError, dispatchWorkflow, installationToken } from './github.ts';
 import { notifySchedules } from './notify.ts';
-import { pruneChainRuns } from './chainRunner.ts';
 
 export interface ScheduleRow {
   id: number;
@@ -50,12 +49,6 @@ export async function runTick(env: Env, scheduledTime: number): Promise<void> {
     .all<Dispatchable>();
 
   if (due.results.length) await dispatchDue(env, due.results, now);
-}
-
-/** Once an hour (from the cron tick), drop old runs. */
-export async function pruneRuns(env: Env, now: number): Promise<void> {
-  await env.DB.prepare(`DELETE FROM runs WHERE dispatched_at < ?`).bind(now - RUN_RETENTION_DAYS * 86_400_000).run();
-  await pruneChainRuns(env, now - RUN_RETENTION_DAYS * 86_400_000);
 }
 
 /** Anything already due goes out this soon, not instantly, so a stuck backlog can't spin the alarm. */

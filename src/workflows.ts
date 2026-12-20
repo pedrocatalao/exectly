@@ -170,9 +170,9 @@ export async function listWorkflows(env: Env, token: string, repoId: number, own
     await env.DB.batch(
       parsed.map((p) =>
         env.DB.prepare(
-          `INSERT INTO workflow_cache (repo_id, path, sha, dispatchable, inputs_json, triggers_json) VALUES (?, ?, ?, ?, ?, ?)
+          `INSERT INTO workflow_cache (repo_id, path, sha, dispatchable, inputs_json, triggers_json, cached_at) VALUES (?, ?, ?, ?, ?, ?, unixepoch() * 1000)
            ON CONFLICT(repo_id, path) DO UPDATE SET sha = excluded.sha, dispatchable = excluded.dispatchable,
-             inputs_json = excluded.inputs_json, triggers_json = excluded.triggers_json`,
+             inputs_json = excluded.inputs_json, triggers_json = excluded.triggers_json, cached_at = excluded.cached_at`,
         ).bind(
           repoId,
           p.path,

@@ -102,6 +102,34 @@ export async function logout(req: Request, env: Env): Promise<Response> {
   return redirect('/', [cookie(SESSION_COOKIE, '', 0, isSecureOrigin(env.APP_URL))]);
 }
 
+/**
+ * "Delete my data": forget this person (their sessions go with them), and take
+ * back the sign-in they gave Exectly on GitHub. Their accounts' schedules,
+ * chains and channels belong to the account, not to them: uninstalling the App
+ * deletes those (see retention.ts).
+ */
+export async function deleteMe(env: Env, session: Session): Promise<Response> {
+  await env.DB.prepare(`DELETE FROM users WHERE id = ?`).bind(session.user.id).run();
+  try {
+    // Revokes the token too. GitHub then lists Exectly.at under the person's authorized apps no more.
+    await fetch(`https://api.github.com/applications/${env.GITHUB_CLIENT_ID}/grant`, {
+      method: 'DELETE',
+      headers: {
+        authorization: `Basic ${btoa(`${env.GITHUB_CLIENT_ID}:${env.GITHUB_CLIENT_SECRET}`)}`,
+        accept: 'application/vnd.github+json',
+        'user-agent': USER_AGENT,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ access_token: session.accessToken }),
+    });
+  } catch (e) {
+    console.error('revoking the GitHub grant failed', e);
+  }
+  return new Response(JSON.stringify({ ok: true }), {
+    headers: { 'content-type': 'application/json', 'set-cookie': cookie(SESSION_COOKIE, '', 0, isSecureOrigin(env.APP_URL)) },
+  });
+}
+
 /** The signed-in session, refreshing the GitHub user token when it is about to expire. */
 export async function getSession(req: Request, env: Env): Promise<Session | null> {
   const raw = getCookie(req, SESSION_COOKIE);

@@ -1,7 +1,7 @@
 // JSON API for the UI. Everything except the cron preview needs a session.
 
 import { type Access, type RepoAccess, findRepo, getAccess, reposKey, requireWrite } from './access.ts';
-import { type Session, getSession } from './auth.ts';
+import { type Session, deleteMe, getSession } from './auth.ts';
 import { CronError, describeCron, isValidTimeZone, nextRun, nextRuns, parseCron, toGithubCron } from './cron.ts';
 import { type CronHistory, cronHistory, cronSummary, githubCron, withLateness } from './githubCron.ts';
 import { type Dispatchable, announceRefused, armClock, dispatchSchedule, recordRuns } from './dispatcher.ts';
@@ -47,6 +47,7 @@ export async function handleApi(req: Request, env: Env, url: URL): Promise<Respo
 
   let m: RegExpExecArray | null;
   if (path === '/me' && method === 'GET') return me(env, session, access);
+  if (path === '/me' && method === 'DELETE') return deleteMe(env, session);
   if (path === '/live' && method === 'GET') return openLive(req, env, access, url);
   if (path === '/repos' && method === 'GET') return json({ repos: access.repos });
   if ((m = /^\/repos\/(\d+)\/workflows$/.exec(path)) && method === 'GET') return repoWorkflows(env, access, Number(m[1]));
@@ -317,7 +318,7 @@ async function jobsAt(env: Env, repo: RepoAccess, path: string, ref: string, rea
   if (row) return JSON.parse(row.jobs_json);
   const text = await read();
   const jobs = text === null ? [] : flowJobs(text);
-  await env.DB.prepare('INSERT OR REPLACE INTO workflow_jobs (repo_id, path, ref, jobs_json) VALUES (?, ?, ?, ?)')
+  await env.DB.prepare('INSERT OR REPLACE INTO workflow_jobs (repo_id, path, ref, jobs_json, cached_at) VALUES (?, ?, ?, ?, unixepoch() * 1000)')
     .bind(repo.id, path, ref, JSON.stringify(jobs))
     .run();
   return jobs;
@@ -360,7 +361,7 @@ async function runFlow(env: Env, access: Access, repoId: number, runId: number, 
   const jobs = isWorkflowFile(path) && sha ? await jobsAt(env, repo, path, sha, () => readFile(token, `${fileUrl(repo, path)}?ref=${sha}`)) : [];
   const flow = { run: toRun(run), path, jobs, run_jobs: list.jobs.map(toJob) };
   if (run.status === 'completed') {
-    await env.DB.prepare('INSERT OR REPLACE INTO run_jobs (run_id, attempt, repo_id, flow_json) VALUES (?, ?, ?, ?)')
+    await env.DB.prepare('INSERT OR REPLACE INTO run_jobs (run_id, attempt, repo_id, flow_json, cached_at) VALUES (?, ?, ?, ?, unixepoch() * 1000)')
       .bind(run.id, run.run_attempt ?? 1, repo.id, JSON.stringify(flow))
       .run();
   }

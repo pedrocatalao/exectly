@@ -1,7 +1,8 @@
 import { handleApi } from './api.ts';
 import { callback, login, logout } from './auth.ts';
 import { runChains } from './clock.ts';
-import { armClock, pruneRuns, runTick } from './dispatcher.ts';
+import { armClock, runTick } from './dispatcher.ts';
+import { pruneData } from './retention.ts';
 import type { Env } from './env.ts';
 import { GitHubError } from './github.ts';
 import { HttpError, json } from './util.ts';
@@ -44,7 +45,7 @@ export default {
         try {
           await runTick(env, controller.scheduledTime);
           await runChains(env, controller.scheduledTime);
-          if (new Date(controller.scheduledTime).getUTCMinutes() === 0) await pruneRuns(env, Date.now());
+          if (new Date(controller.scheduledTime).getUTCMinutes() === 0) await pruneData(env, Date.now());
         } finally {
           await armClock(env);
         }
