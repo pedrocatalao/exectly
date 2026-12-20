@@ -1768,6 +1768,137 @@ function itemButtons(onOff, settings, schedule, chain, run) {
   return slots.some(Boolean) ? h('div', { class: 'slots' }, slots.map((b) => b || h('span'))) : null;
 }
 
+/** Delete a schedule or chain from its line: the same question as its window's Delete. */
+function trashButton(x, kind) {
+  const chain = kind === 'chain';
+  return h('button', {
+    class: 'row-icon danger',
+    type: 'button',
+    disabled: !x.can_write,
+    'aria-label': chain ? 'Delete chain' : 'Delete schedule',
+    title: x.can_write ? `Delete this ${kind}` : 'You need write access',
+    onclick: () => (chain ? deleteChain(x) : deleteSchedule(x)),
+  }, icon('trash', 'glyph'));
+}
+
+/**
+ * Ask in a dialog, with a button per answer; resolves to the key of the one picked, or null.
+ * `buttons`: [{ key, label, cls }], the last one first in reading order of importance (it's on the right).
+ */
+function ask({ title, body, buttons }) {
+  return new Promise((resolve) => {
+    let answer = null;
+    const dialog = h(
+      'dialog',
+      { class: 'dialog ask' },
+      h(
+        'form',
+        { method: 'dialog', onsubmit: (ev) => ev.preventDefault() },
+        h('h2', {}, title),
+        body,
+        h(
+          'div',
+          { class: 'form-foot' },
+          h('button', { class: 'btn ghost', type: 'button', onclick: () => dialog.close() }, 'Cancel'),
+          buttons.map((b) => h('button', { class: `btn ${b.cls || ''}`, type: 'button', onclick: () => ((answer = b.key), dialog.close()) }, b.label)),
+        ),
+      ),
+    );
+    dialog.addEventListener('close', () => {
+      dialog.remove();
+      resolve(answer);
+    });
+    document.body.append(dialog);
+    dialog.showModal();
+  });
+}
+
+/** Delete a chain, after asking. Calls `gone` once it's deleted. */
+async function deleteChain(a, gone = null) {
+  const answer = await ask({
+    title: 'Delete this chain?',
+    body: [h('p', {}, h('strong', {}, a.name)), h('p', { class: 'muted' }, 'Its run history goes with it. The workflows it runs stay as they are.')],
+    buttons: [{ key: 'delete', label: 'Delete', cls: 'danger' }],
+  });
+  if (answer !== 'delete') return;
+  try {
+    await api(`/chains/${a.id}`, { method: 'DELETE' });
+    toast('Chain deleted');
+    scheduleChanged();
+    gone?.();
+  } catch (e) {
+    toast(e.message, 'bad');
+  }
+}
+
+/**
+ * Delete a schedule, after asking. With "Also move it back to GitHub's cron" on, its cron is first
+ * committed into the workflow file, and the schedule is deleted once that's in. If the branch only
+ * takes pull requests, one is opened and the schedule keeps running here until it's merged.
+ * Calls `gone` once it's deleted.
+ */
+async function deleteSchedule(s, gone = null) {
+  const repo = state.repos?.find((r) => r.id === s.repo_id);
+  const file = (s.workflow_path || '').replace('.github/workflows/', '');
+  const canMove = Boolean(repo?.can_write && s.workflow_path?.startsWith('.github/workflows/'));
+  // What GitHub's cron can't do the way this schedule does: another branch, or inputs of its own.
+  const lost = [
+    repo && s.ref && s.ref !== repo.default_branch && `the ${s.ref} branch`,
+    inputPairs(s).length > 0 && `its inputs (${inputPairs(s).join(', ')})`,
+  ].filter(Boolean);
+  const move = h('input', { type: 'checkbox' });
+  const answer = await ask({
+    title: 'Delete this schedule?',
+    body: [
+      h('p', {}, h('strong', {}, s.description), h('span', { class: 'muted' }, ` · ${s.workflow_name}`)),
+      h('p', { class: 'muted' }, 'Its run history goes with it.'),
+      canMove &&
+        h(
+          'div',
+          { class: 'ask-alt' },
+          h('label', { class: 'check' }, move, 'Also move it back to GitHub’s cron'),
+          h('p', { class: 'muted small' }, 'Commits ', h('code', {}, toGithubCronText(s.cron)), s.timezone === 'UTC' ? '' : ` (${s.timezone})`, ' to ', h('code', {}, file), ' on ', h('code', {}, repo.default_branch), ', so GitHub runs it at those times, as late as GitHub’s cron runs.'),
+          lost.length > 0 && h('p', { class: 'warn-text small' }, `GitHub’s cron runs it on ${repo.default_branch} with its default inputs, so ${listWords(lost)} won’t carry over.`),
+        ),
+    ],
+    buttons: [{ key: 'delete', label: 'Delete', cls: 'danger' }],
+  });
+  if (answer !== 'delete') return;
+  try {
+    if (move.checked) {
+      const edit = (body) => api(`/repos/${repo.id}/workflows/${s.workflow_id}/edit`, { method: 'POST', body: { change: 'add_schedule', cron: s.cron, timezone: s.timezone, ...body } });
+      const preview = await edit({ preview: true });
+      const r = await edit({ mode: 'commit', base_sha: preview.sha });
+      refreshRepo(repo);
+      if (r.mode === 'pr') {
+        // Nothing runs it from GitHub until that's merged, so it stays here till then.
+        toast(`${preview.branch} only takes pull requests, so one was opened. The schedule keeps running here: delete it once that’s merged.`);
+        window.open(r.html_url, '_blank', 'noopener');
+        return;
+      }
+    }
+    await api(`/schedules/${s.id}`, { method: 'DELETE' });
+    toast(move.checked ? 'Moved to GitHub’s cron' : 'Schedule deleted');
+    scheduleChanged();
+    gone?.();
+  } catch (e) {
+    toast(e.message, 'bad');
+  }
+}
+
+/** A cron as GitHub's `schedule:` would read it (see toGithubCron on the server), for showing. */
+function toGithubCronText(cron) {
+  const macros = { '@yearly': '0 0 1 1 *', '@annually': '0 0 1 1 *', '@monthly': '0 0 1 * *', '@weekly': '0 0 * * 0', '@daily': '0 0 * * *', '@midnight': '0 0 * * *', '@hourly': '0 * * * *' };
+  const src = cron.trim().replace(/\s+/g, ' ');
+  const parts = (macros[src.toLowerCase()] ?? src).split(' ');
+  if (parts.length !== 5) return src;
+  const months = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+  const days = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
+  parts[3] = parts[3].replace(/[a-z]{3}/gi, (n) => String(months.indexOf(n.toLowerCase()) + 1));
+  parts[4] = parts[4].replace(/[a-z]{3}/gi, (n) => String(days.indexOf(n.toLowerCase())));
+  return parts.join(' ');
+}
+
 function gearLink(s) {
   return h('a', { class: 'row-icon', href: `#/s/${s.id}`, 'aria-label': 'Schedule settings', title: 'This schedule: settings, runs and delays' }, icon('gear', 'glyph'));
 }
@@ -1779,13 +1910,12 @@ function workflowItem(repo, w, scheds, showRepo, runs = [], tagLink = null, chai
   const canRun = repo.can_write && w.state === 'active' && (w.dispatchable || canEdit);
   const ghCron = w.crons.length ? w.crons[0] : null;
   const file = w.path.replace('.github/workflows/', '');
-  // What starts it, from Exectly: its schedules, then the chains it's the trigger of. One of
-  // them sits on the row itself; two or more get a line each below. A chain it's a later step of gets a note.
+  // What starts it, from Exectly: its schedules, then the chains it's the trigger of, each on a line of
+  // its own below, even when it's the only one, with its switch, settings and delete in the row's last
+  // three places (under schedule, chain it and run). A chain it's a later step of gets a note.
   const starts = [...new Set(chainList.filter((x) => x.i === 0).map((x) => x.a))];
   const stepOf = chainList.filter((x) => x.i > 0);
-  const lines = scheds.length + starts.length > 1;
-  const sched = !lines && scheds.length === 1 ? scheds[0] : null;
-  const chain = !lines && starts.length === 1 ? starts[0] : null;
+  const lines = scheds.length + starts.length > 0;
   // Its first schedule can move GitHub's cron over; later ones start from scratch.
   const move = ghCron && !scheds.length;
   const add =
@@ -1822,18 +1952,12 @@ function workflowItem(repo, w, scheds, showRepo, runs = [], tagLink = null, chai
   return wfItem(
     { key: `w-${w.id}`, wf: w.id },
     [h('span', { class: 'name', title: w.name }, w.name), w.state !== 'active' && pill('muted', w.state.replace(/_/g, ' '))],
-    itemButtons(
-      sched ? enabledSwitch(sched) : chain ? enabledSwitch(chain, `/chains/${chain.id}`, 'chain') : null,
-      sched ? gearLink(sched) : chain ? chainGear(chain) : null,
-      add,
-      chainIt,
-      run,
-    ),
-    // On lines below, GitHub's cron warning goes on the first schedule; with none, it stays here.
+    itemButtons(null, null, add, chainIt, run),
+    // With schedules, GitHub's cron warning goes on the first one's line. Without, GitHub's cron (or that
+    // it can't be started from outside) stays here; the "—" for nothing only when nothing starts it.
     [
       where,
-      chain ? chainCell(chain) : (!lines || !scheds.length) && scheduleCell(w, sched, canRun, removeCron, tagLink),
-      chain && w.crons.length > 0 && scheduleCell(w, null, canRun, removeCron, tagLink),
+      !scheds.length && (w.crons.length || !starts.length || (!w.dispatchable && !canRun)) && scheduleCell(w, null, canRun, removeCron, tagLink),
       stepOf.length > 0 && chainNote(stepOf),
     ],
     [runDots(lastRuns(w, runs)), w.last_run && h('span', { class: 'sub' }, when(w.last_run.created_at), ` · ${eventLabel(w.last_run.event)}`)],
@@ -1842,9 +1966,9 @@ function workflowItem(repo, w, scheds, showRepo, runs = [], tagLink = null, chai
         'div',
         { class: 'sched-lines' },
         scheds.map((s, i) =>
-          h('div', { class: 'sched-line' }, h('div', { class: 'wf-info' }, scheduleCell(i === 0 ? w : null, s, canRun, i === 0 && removeCron, tagLink)), itemButtons(enabledSwitch(s), gearLink(s), null, null, null)),
+          h('div', { class: 'sched-line' }, h('div', { class: 'wf-info' }, scheduleCell(i === 0 ? w : null, s, canRun, i === 0 && removeCron, tagLink)), itemButtons(null, null, enabledSwitch(s), gearLink(s), trashButton(s, 'schedule'))),
         ),
-        starts.map((a) => h('div', { class: 'sched-line' }, h('div', { class: 'wf-info' }, chainCell(a)), itemButtons(enabledSwitch(a, `/chains/${a.id}`, 'chain'), chainGear(a), null, null, null))),
+        starts.map((a) => h('div', { class: 'sched-line' }, h('div', { class: 'wf-info' }, chainCell(a)), itemButtons(null, null, enabledSwitch(a, `/chains/${a.id}`, 'chain'), chainGear(a), trashButton(a, 'chain')))),
       ),
   );
 }
@@ -3883,10 +4007,8 @@ function scheduleView(s, runs, github, dialog) {
           toast(s.enabled ? 'Paused' : 'Resumed');
         }),
         act('Delete', async () => {
-          if (!confirm(`Delete the schedule for “${s.workflow_name}”? Its run history goes with it.`)) return false;
-          await api(`/schedules/${s.id}`, { method: 'DELETE' });
-          toast('Deleted');
-          dialog.close();
+          await deleteSchedule(s, () => dialog.close());
+          return false;
         }, 'danger'),
       )
     : h('span', { class: 'pill muted', title: 'You need write access to this repository' }, 'read only');
@@ -4299,10 +4421,8 @@ function chainView(a, dialog, runsBox) {
           toast(a.enabled ? 'Paused' : 'Resumed');
         }),
         act('Delete', async () => {
-          if (!confirm(`Delete “${a.name}”? Its run history goes with it.`)) return false;
-          await api(`/chains/${a.id}`, { method: 'DELETE' });
-          toast('Deleted');
-          dialog.close();
+          await deleteChain(a, () => dialog.close());
+          return false;
         }, 'danger'),
       )
     : h('span', { class: 'pill muted', title: 'You need write access to every repository it runs in' }, 'read only');

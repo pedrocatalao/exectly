@@ -2,7 +2,7 @@
 
 import { type Access, type RepoAccess, findRepo, getAccess, reposKey, requireWrite } from './access.ts';
 import { type Session, getSession } from './auth.ts';
-import { CronError, describeCron, isValidTimeZone, nextRun, nextRuns, parseCron } from './cron.ts';
+import { CronError, describeCron, isValidTimeZone, nextRun, nextRuns, parseCron, toGithubCron } from './cron.ts';
 import { type CronHistory, cronHistory, cronSummary, githubCron, withLateness } from './githubCron.ts';
 import { type Dispatchable, announceRefused, armClock, dispatchSchedule, recordRuns } from './dispatcher.ts';
 import type { Env } from './env.ts';
@@ -10,7 +10,7 @@ import { GitHubError, dispatchWorkflow, gh, installationToken } from './github.t
 import { HttpError, decodeBase64Utf8, encodeBase64Utf8, json, seal, unseal } from './util.ts';
 import { type DestinationKind, KIND_LABEL, type NotifyChoice, canChange, postMessage, urlHint, validName, validNotify, validWebhook } from './notify.ts';
 import { type GhRun, toRun } from './live.ts';
-import { EditError, type WorkflowChange, applyChange } from './workflowEdit.ts';
+import { type CronToAdd, EditError, type WorkflowChange, applyChange } from './workflowEdit.ts';
 import { type FlowJob, type GhCron, type WorkflowInput, dispatchInfo, flowJobs, ghCrons, listDispatchable, listWorkflows } from './workflows.ts';
 import { changedInputs, parseJson, validTags } from './scheduleLabels.ts';
 import { MAX_STEPS, type Step, WHENS, type When, stepsLine, treeProblem } from './chains.ts';
@@ -409,7 +409,7 @@ async function dispatchNow(req: Request, env: Env, session: Session, access: Acc
   return json({ ok: true, html_url: r.htmlUrl });
 }
 
-// ---- changing a workflow file: add workflow_dispatch, remove GitHub's cron ----
+// ---- changing a workflow file: add workflow_dispatch, remove GitHub's cron, or add one back ----
 
 const CHANGES: Record<WorkflowChange, { title: (file: string) => string; body: string; branch: string }> = {
   add_dispatch: {
@@ -421,6 +421,11 @@ const CHANGES: Record<WorkflowChange, { title: (file: string) => string; body: s
     title: (file) => `Remove the GitHub cron from ${file}`,
     body: "Exectly now starts this workflow on schedule through workflow_dispatch, so GitHub's own `schedule:` trigger would only run it a second time, late.",
     branch: 'remove-github-cron',
+  },
+  add_schedule: {
+    title: (file) => `Run ${file} on GitHub's cron again`,
+    body: "Exectly no longer starts this workflow on schedule, so GitHub's own `schedule:` trigger runs it again, at the same times.",
+    branch: 'add-github-cron',
   },
 };
 
@@ -438,6 +443,17 @@ async function editWorkflow(req: Request, env: Env, session: Session, access: Ac
   const body = await readBody(req);
   const change = body.change as WorkflowChange;
   if (!(change in CHANGES)) throw new HttpError(400, 'Unknown change');
+  let add: CronToAdd | undefined;
+  if (change === 'add_schedule') {
+    const timezone = typeof body.timezone === 'string' ? body.timezone : 'UTC';
+    if (!isValidTimeZone(timezone)) throw new HttpError(400, 'Unknown time zone');
+    try {
+      add = { cron: toGithubCron(String(body.cron ?? '')), timezone };
+    } catch (e) {
+      if (e instanceof CronError) throw new HttpError(400, e.message);
+      throw e;
+    }
+  }
   const token = session.accessToken;
   const base = `/repos/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.name)}`;
   const branch = repo.default_branch;
@@ -452,7 +468,7 @@ async function editWorkflow(req: Request, env: Env, session: Session, access: Ac
   const before = decodeBase64Utf8(file.content);
   let after: string;
   try {
-    after = applyChange(before, change);
+    after = applyChange(before, change, add);
   } catch (e) {
     if (e instanceof EditError) throw new HttpError(400, e.message);
     throw e;

@@ -46,6 +46,20 @@ const FIELDS: FieldDef[] = [
   { name: 'day of week', min: 0, max: 7, names: DAYS },
 ];
 
+/**
+ * The cron as GitHub's `schedule:` reads it: five plain fields, numbers only. Macros like @daily
+ * become their fields, and month and weekday names their numbers. Throws CronError if it isn't valid.
+ */
+export function toGithubCron(expr: string): string {
+  parseCron(expr);
+  const src = expr.trim().replace(/\s+/g, ' ');
+  const parts = (MACROS[src.toLowerCase()] ?? src).split(' ');
+  const numbered = (field: string, names: string[], base: number) => field.replace(/[a-z]{3}/gi, (n) => String(names.indexOf(n.toLowerCase()) + base));
+  parts[3] = numbered(parts[3], MONTHS, 1);
+  parts[4] = numbered(parts[4], DAYS, 0);
+  return parts.join(' ');
+}
+
 export function parseCron(expr: string): Cron {
   const src = expr.trim().replace(/\s+/g, ' ');
   const expanded = MACROS[src.toLowerCase()] ?? src;

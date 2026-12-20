@@ -53,3 +53,19 @@ test('will not remove the schedule while nothing else could start the workflow',
   assert.throws(() => applyChange(nightly, 'remove_schedule'), /Add workflow_dispatch first/);
   assert.throws(() => applyChange('on:\n  push:\n  workflow_dispatch:\njobs: {}\n', 'remove_schedule'), /no `schedule:`/);
 });
+
+test('adds a GitHub cron back as a new schedule, first under on:', () => {
+  const src = 'on:\n  workflow_dispatch:\n  push:\njobs: {}\n';
+  assert.equal(applyChange(src, 'add_schedule', { cron: '0 7 * * 1-5', timezone: 'Europe/Vienna' }), "on:\n  schedule:\n    - cron: '0 7 * * 1-5'\n      timezone: Europe/Vienna\n  workflow_dispatch:\n  push:\njobs: {}\n");
+  assert.equal(applyChange(src, 'add_schedule', { cron: '0 7 * * *', timezone: 'UTC' }), "on:\n  schedule:\n    - cron: '0 7 * * *'\n  workflow_dispatch:\n  push:\njobs: {}\n");
+});
+
+test('adds a GitHub cron at the end of the schedule list, comments kept', () => {
+  const out = applyChange(nightly, 'add_schedule', { cron: '15 6 * * 0', timezone: 'UTC' });
+  assert.equal(out, nightly.replace(`    - cron: "30 4 * * 1"\n`, `    - cron: "30 4 * * 1"\n    - cron: '15 6 * * 0'\n`));
+});
+
+test('will not add a cron to an on: it cannot edit safely', () => {
+  assert.throws(() => applyChange('on: [push, workflow_dispatch]\njobs: {}\n', 'add_schedule', { cron: '0 7 * * *', timezone: 'UTC' }), /add the schedule by hand/);
+  assert.throws(() => applyChange('on:\n  schedule: [{ cron: "0 3 * * *" }]\njobs: {}\n', 'add_schedule', { cron: '0 7 * * *', timezone: 'UTC' }), /add the cron by hand/);
+});

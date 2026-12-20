@@ -350,6 +350,11 @@ html:not(.signed-in) #app > .boot { display: none; }
 .row-icon:hover { color: var(--text); background: color-mix(in srgb, var(--text) 12%, var(--border)); }
 .row-icon:active { background: color-mix(in srgb, var(--text) 20%, var(--border)); }
 .row-icon .glyph svg { width: 14px; height: 14px; stroke-width: 2; }
+/* The row's on/off switch, as wide as the buttons beside it. */
+input[type='checkbox'].row-switch { width: 28px; }
+input[type='checkbox'].row-switch:checked::before { transform: translateX(8px); }
+.row-icon.danger:hover:not(:disabled) { color: var(--bad); }
+.row-icon:disabled { opacity: 0.45; cursor: default; }
 .inline-icon { border: 0; padding: 0 0.15rem; margin-left: 0.3rem; background: none; color: inherit; cursor: pointer; vertical-align: -3px; border-radius: 4px; }
 .inline-icon .glyph svg { width: 15px; height: 15px; }
 .inline-icon:hover { color: var(--bad); }
@@ -363,6 +368,13 @@ a.chip { text-decoration: none; }
 .dialog { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: var(--text); padding: 1.25rem; width: min(520px, calc(100vw - 2rem)); box-shadow: 0 10px 40px rgb(0 0 0 / 0.25); }
 .dialog::backdrop { background: rgb(0 0 0 / 0.45); }
 .dialog.wide { width: min(760px, calc(100vw - 2rem)); }
+/* Asking before a delete; for a schedule, "also move it back to GitHub's cron" in a box of its own. */
+.dialog.ask { width: min(460px, calc(100vw - 2rem)); }
+.dialog.ask p { margin: 0.5rem 0; }
+.ask-alt { border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2); padding: 0.15rem 0.85rem; margin: 0.9rem 0 1rem; }
+.ask-alt code { font-size: 0.85em; }
+.ask-alt label.check { margin: 0.6rem 0 0.2rem; }
+.ask-alt .small { font-size: 0.83rem; }
 .diff { margin: 0.75rem 0; padding: 0.5rem 0; max-height: 45vh; overflow: auto; background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; font: 0.8rem/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; }
 .diff span { display: block; padding: 0 0.75rem; white-space: pre; }
 .diff .add { background: var(--good-soft); color: var(--good); }
@@ -523,9 +535,27 @@ main:has(> .home) { padding: 1rem 1.25rem 1.25rem; }
 .search-box input.search { padding: 0.42rem 2rem 0.42rem 2rem; font-size: 0.88rem; border-radius: 9px; }
 .search-box input.search::-webkit-search-cancel-button { cursor: pointer; }
 
-/* Middle: workflows. */
-.wf-item { display: flex; flex-direction: column; gap: 0.2rem; padding: 0.65rem 0.85rem; border-bottom: 1px solid var(--border); cursor: pointer; outline: none; }
-.wf-item:hover { background: color-mix(in srgb, var(--surface-2) 55%, transparent); }
+/* Middle: workflows, each a card holding its schedule and chain lines, so it's clear where one ends. */
+.wf-list { padding: 0.55rem 0.55rem 0.05rem; }
+.wf-item {
+  display: flex; flex-direction: column; gap: 0.2rem; padding: 0.65rem 0.85rem; margin-bottom: 0.5rem; cursor: pointer; outline: none;
+  border: 1px solid var(--border); border-radius: 12px; background: color-mix(in srgb, var(--surface-2) 45%, transparent);
+  overflow: clip; /* a picked chain line's band stays inside the round corners */
+}
+.wf-item:hover { background: color-mix(in srgb, var(--surface-2) 75%, transparent); }
+/* The cursor elsewhere is round too: a list item sits in from the column's edges, the picked run's row in from the table's. */
+.nav-list { padding-inline: 0.4rem; }
+.nav-item { border-radius: 8px; padding-inline: 0.45rem; }
+/* The picked run is cut like a workflow card: in from the pane's sides as the cards are, round
+   corners, a border ring (shadows on its cells, which follow their rounded corners) and no separators
+   against it. The separate border model is what lets the end cells round. */
+.runs-pane .table-wrap { padding-inline: 0.55rem; }
+.runs-pane table { border-collapse: separate; border-spacing: 0; }
+.runs-pane tr.kbd-cursor { clip-path: inset(0 round 12px); }
+.runs-pane tr.kbd-cursor td { border-bottom-color: transparent; box-shadow: inset 0 1px 0 var(--border), inset 0 -1px 0 var(--border); }
+.runs-pane tr.kbd-cursor td:first-child { border-radius: 12px 0 0 12px; box-shadow: inset 1px 0 0 var(--border), inset 0 1px 0 var(--border), inset 0 -1px 0 var(--border); }
+.runs-pane tr.kbd-cursor td:last-child { border-radius: 0 12px 12px 0; box-shadow: inset -1px 0 0 var(--border), inset 0 1px 0 var(--border), inset 0 -1px 0 var(--border); }
+.runs-pane tr:has(+ tr.kbd-cursor) td { border-bottom-color: transparent; }
 /* The keyboard. A background marks what's selected; the blue bar on the left is
    where the arrows are (green), and the head of the pane they're in is tinted. */
 .home.kbd .wfs-pane.kbd-active > .pane-head,
@@ -533,7 +563,7 @@ main:has(> .home) { padding: 1rem 1.25rem 1.25rem; }
 .home.kbd .nav-pane.kbd-active .col-title { background: linear-gradient(to bottom, color-mix(in srgb, var(--info) 18%, transparent), transparent); }
 .home.kbd .wfs-pane.kbd-active .wf-item.on,
 .home.kbd .nav-pane.kbd-active .col.kbd-col .nav-item.on { box-shadow: inset 3px 0 0 var(--cursor); }
-.home.kbd .runs-pane.kbd-active tr.kbd-cursor td:first-child { box-shadow: inset 3px 0 0 var(--cursor); }
+.home.kbd .runs-pane.kbd-active tr.kbd-cursor td:first-child { box-shadow: inset 3px 0 0 var(--cursor), inset 0 1px 0 var(--border), inset 0 -1px 0 var(--border); }
 /* The cursor's green also glows out of the bar and fades away to the right, over the wave. At full
    size the glow doesn't move when the wave's position does. */
 .home.kbd .wfs-pane.kbd-active .wf-item.on,
@@ -592,7 +622,7 @@ main:has(> .home) { padding: 1rem 1.25rem 1.25rem; }
   50% { box-shadow: 0 0 0 0.25rem color-mix(in srgb, var(--running) 0%, transparent), 0 0 0.5rem color-mix(in srgb, var(--running) 80%, transparent); filter: brightness(1.15); }
 }
 @media (prefers-reduced-motion: reduce) { .run-dot.running { animation: none; box-shadow: 0 0 0.35rem var(--running); } }
-.wf-item .slots { display: grid; grid-template-columns: 36px 28px 28px 28px 28px; align-items: center; justify-items: center; gap: 7px; flex: none; }
+.wf-item .slots { display: grid; grid-template-columns: repeat(5, 28px); align-items: center; justify-items: center; gap: 7px; flex: none; }
 /* A workflow with several schedules: one line each, with its own settings and pause buttons. */
 .sched-lines { display: flex; flex-direction: column; margin-top: 0.2rem; }
 /* A line runs from its dashed line to the next one; the last, to the bottom of the workflow's cell. */

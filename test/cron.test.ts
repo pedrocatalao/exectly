@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { CronError, describeCron, nextRun, nextRuns, parseCron, previousRun } from '../src/cron.ts';
+import { CronError, describeCron, nextRun, nextRuns, parseCron, previousRun, toGithubCron } from '../src/cron.ts';
 
 const at = (iso: string) => Date.parse(iso);
 const iso = (t: number | null) => (t === null ? null : new Date(t).toISOString());
@@ -89,4 +89,11 @@ test('previousRun finds the last due time at or before an instant', () => {
   assert.equal(iso(previousRun(c, 'UTC', at('2026-12-02T10:00:00Z'))), '2026-11-27T14:20:00.000Z');
   assert.equal(previousRun(c, 'UTC', at('2026-12-02T10:00:00Z'), 2 * 86_400_000), null);
   assert.equal(iso(previousRun(parseCron('19 */2 * * *'), 'UTC', at('2026-12-10T13:40:00Z'))), '2026-12-10T12:19:00.000Z');
+});
+
+test('writes a cron in the plain form GitHub reads', () => {
+  assert.equal(toGithubCron('@daily'), '0 0 * * *');
+  assert.equal(toGithubCron('  0  7 * JAN-mar MON-FRI '), '0 7 * 1-3 1-5');
+  assert.equal(toGithubCron('*/15 * * * sun,sat'), '*/15 * * * 0,6');
+  assert.throws(() => toGithubCron('0 7 * *'), CronError);
 });

@@ -6,13 +6,20 @@
 import { isMap, isScalar, isSeq, parseDocument, type Node, type Pair } from 'yaml';
 import { dispatchInfo } from './workflows.ts';
 
-export type WorkflowChange = 'add_dispatch' | 'remove_schedule';
+export type WorkflowChange = 'add_dispatch' | 'remove_schedule' | 'add_schedule';
+
+/** For add_schedule: the cron to add, in GitHub's form (see toGithubCron), and its time zone. */
+export interface CronToAdd {
+  cron: string;
+  timezone: string;
+}
 
 export class EditError extends Error {}
 
-export function applyChange(text: string, change: WorkflowChange): string {
-  const out = change === 'add_dispatch' ? addDispatch(text) : removeSchedule(text);
-  verify(text, out, change);
+export function applyChange(text: string, change: WorkflowChange, add?: CronToAdd): string {
+  if (change === 'add_schedule' && !add) throw new EditError('Which cron to add?');
+  const out = change === 'add_dispatch' ? addDispatch(text) : change === 'add_schedule' ? addSchedule(text, add!) : removeSchedule(text);
+  verify(text, out, change, add);
   return out;
 }
 
@@ -92,18 +99,51 @@ function removeSchedule(text: string): string {
   return text.slice(0, from) + text.slice(to);
 }
 
+/**
+ * GitHub's cron back in the file: a `- cron:` (with its `timezone:` unless UTC) at the end of the
+ * `schedule:` list, or a new `schedule:` first under `on:`. Only a block-style `on:` mapping.
+ */
+function addSchedule(text: string, add: CronToAdd): string {
+  const { value } = onPair(text);
+  if (!isMap(value) || value.flow || !value.items.length) throw new EditError('`on:` is written in another style here; add the schedule by hand');
+  const item = (indent: string) => `${indent}- cron: '${add.cron}'\n` + (add.timezone === 'UTC' ? '' : `${indent}  timezone: ${add.timezone}\n`);
+  const lineEnd = (pos: number) => {
+    const nl = text.indexOf('\n', pos);
+    return nl === -1 ? text.length : nl + 1;
+  };
+  const pair = (value.items as Pair<Node, Node | null>[]).find((p) => isScalar(p.key) && p.key.value === 'schedule');
+  if (pair) {
+    const list = pair.value;
+    if (!isSeq(list) || list.flow || !list.items.length) throw new EditError('`schedule:` is written in another style here; add the cron by hand');
+    const first = list.items[0] as Node;
+    const last = list.items[list.items.length - 1] as Node;
+    const at = lineEnd(last.range![1] - 1);
+    return text.slice(0, at) + (text[at - 1] === '\n' ? '' : '\n') + item(indentAt(text, first.range![0])) + text.slice(at);
+  }
+  const firstKey = (value.items[0].key as Node).range![0];
+  const indent = indentAt(text, firstKey);
+  const at = lineStart(text, firstKey);
+  return text.slice(0, at) + `${indent}schedule:\n` + item(`${indent}  `) + text.slice(at);
+}
+
 /** The edit must do exactly what it says and leave everything outside `on:` alone. */
-function verify(before: string, after: string, change: WorkflowChange): void {
+function verify(before: string, after: string, change: WorkflowChange, add?: CronToAdd): void {
   const a = parseDocument(before).toJS() as Record<string, unknown>;
   const b = parseDocument(after);
   if (b.errors.length) throw new EditError("Couldn't change this file safely; edit it by hand");
   const bj = b.toJS() as Record<string, unknown>;
   const strip = (o: Record<string, unknown>) => JSON.stringify(Object.fromEntries(Object.entries(o).filter(([k]) => k !== 'on' && k !== 'true')));
+  const was = dispatchInfo(before);
   const info = dispatchInfo(after);
-  const ok =
-    strip(a) === strip(bj) &&
-    (change === 'add_dispatch' ? info.dispatchable : info.dispatchable && !info.events.includes('schedule')) &&
-    sameExcept(dispatchInfo(before).events, info.events, change === 'add_dispatch' ? 'workflow_dispatch' : 'schedule');
+  const did =
+    change === 'add_dispatch'
+      ? info.dispatchable
+      : change === 'remove_schedule'
+        ? info.dispatchable && !info.events.includes('schedule')
+        : info.dispatchable === was.dispatchable &&
+          info.crons.length === was.crons.length + 1 &&
+          info.crons.some((c) => c.cron === add!.cron && c.timezone === add!.timezone);
+  const ok = strip(a) === strip(bj) && did && sameExcept(was.events, info.events, change === 'add_dispatch' ? 'workflow_dispatch' : 'schedule');
   if (!ok) throw new EditError("Couldn't change this file safely; edit it by hand");
 }
 
