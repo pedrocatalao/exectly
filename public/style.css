@@ -406,6 +406,8 @@ td a.name + .pill { margin-left: 0.4rem; vertical-align: 0.1em; }
 .tag.exectly { border-color: transparent; background: linear-gradient(135deg, #34d399, #6ee7b7 55%, #a7f3d0); color: #064e3b; }
 /* GitHub's own runs (its cron): black, as GitHub's mark is. */
 .tag.github { border-color: transparent; background: #000; color: #fff; }
+/* A chain's runs: a softer blue cousin of Exectly's green, told apart at a glance. */
+.tag.chain { border-color: transparent; background: linear-gradient(135deg, #67e8f9, #93c5fd); color: #0c4a6e; }
 .contents { display: contents; }
 .section-title { display: flex; align-items: center; gap: 0.75rem; }
 .progress { display: inline-flex; align-items: center; gap: 0.45rem; color: var(--muted); font-size: 0.8rem; font-variant-numeric: tabular-nums; white-space: nowrap; opacity: 0; transition: opacity 0.3s ease; }
