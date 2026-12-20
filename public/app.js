@@ -1491,7 +1491,7 @@ async function renderHome(seq, sel, force = false) {
       ...(run
         ? [
             h('span', { class: 'flow-ttl' }, `Run #${run.number}`),
-            ghRunPill(run),
+            ghRunPill(run, stepByRun?.get(run.id)?.chain_id),
             h('span', { class: 'sub' }, [run.title, run.branch, runTime(run)].filter(Boolean).join(' · ')),
             h('a', { class: 'flow-gh', href: run.html_url, target: '_blank', rel: 'noopener' }, 'Open on GitHub ↗'),
           ]
@@ -1830,7 +1830,7 @@ function trashButton(x, kind) {
  * Ask in a dialog, with a button per answer; resolves to the key of the one picked, or null.
  * `buttons`: [{ key, label, cls }], the last one first in reading order of importance (it's on the right).
  */
-function ask({ title, body, buttons }) {
+function ask({ title, body, buttons, dismiss = 'Cancel' }) {
   return new Promise((resolve) => {
     let answer = null;
     const dialog = h(
@@ -1844,7 +1844,7 @@ function ask({ title, body, buttons }) {
         h(
           'div',
           { class: 'form-foot' },
-          h('button', { class: 'btn ghost', type: 'button', onclick: () => dialog.close() }, 'Cancel'),
+          h('button', { class: 'btn ghost', type: 'button', onclick: () => dialog.close() }, dismiss),
           buttons.map((b) => h('button', { class: `btn ${b.cls || ''}`, type: 'button', onclick: () => ((answer = b.key), dialog.close()) }, b.label)),
         ),
       ),
@@ -2604,7 +2604,7 @@ function activityRow({ repo, run: r, ours, refused, step }) {
         'tr',
         { 'data-key': `run-${r.id}` },
         // The workflow's name with the result on its right.
-        h('td', {}, h('div', { class: 'name-line' }, h('a', { class: 'name', href: r.html_url, target: '_blank', rel: 'noopener' }, r.name || r.title), ghRunPill(r)), h('span', { class: 'sub' }, `${repo.full_name} · #${r.number}` + (r.branch ? ` · ${r.branch}` : ''))),
+        h('td', {}, h('div', { class: 'name-line' }, h('a', { class: 'name', href: r.html_url, target: '_blank', rel: 'noopener' }, r.name || r.title), ghRunPill(r, step?.chain_id)), h('span', { class: 'sub' }, `${repo.full_name} · #${r.number}` + (r.branch ? ` · ${r.branch}` : ''))),
         h('td', {}, triggerCell(r, ours, step)),
         // When it started, and how long it took once it's done.
         h('td', { class: 'num' }, when(r.started_at || r.created_at), r.status === 'completed' && r.started_at ? h('span', { class: 'sub' }, duration(r)) : null),
@@ -3333,7 +3333,11 @@ function runDots(list) {
   );
 }
 
-function ghRunPill(r) {
+/**
+ * A GitHub run's result, linking to the run. While a chain's step is still going, it opens the chain
+ * instead (pass its id), where the run can be followed or cancelled.
+ */
+function ghRunPill(r, chainId = null) {
   if (!r) return pill('muted', 'never run');
   let p;
   if (r.conclusion === 'success') p = pill('good', 'success');
@@ -3341,7 +3345,10 @@ function ghRunPill(r) {
   else if (r.conclusion) p = pill('bad', r.conclusion.replace(/_/g, ' '));
   else if (r.status === 'in_progress') p = pill('warn', 'running');
   else p = pill('info', (r.status || 'queued').replace(/_/g, ' '));
-  const a = h('a', { href: r.html_url, target: '_blank', rel: 'noopener', title: `${r.title} · #${r.number}` });
+  const a =
+    chainId && r.status !== 'completed'
+      ? h('a', { href: `#/chain/${chainId}`, title: 'Open its chain, to follow or cancel the run' })
+      : h('a', { href: r.html_url, target: '_blank', rel: 'noopener', title: `${r.title} · #${r.number}` });
   a.append(p);
   return a;
 }
@@ -4441,7 +4448,7 @@ function chainRuns(a) {
               }),
             ),
         h('span', { class: 'sub chain-run-by' }, r.status === 'skipped' ? '' : [by, r.completed_at && r.completed_at - r.started_at >= 1000 ? `took ${spanOf(r.started_at, r.completed_at, 'completed')}` : ''].filter(Boolean).join(' · ')),
-        r.error && h('div', { class: 'sub bad-text chain-run-err' }, r.error),
+        r.error && h('div', { class: `sub chain-run-err${r.status === 'cancelled' ? '' : ' bad-text'}` }, r.error),
       );
     }),
   );
@@ -4496,11 +4503,26 @@ function chainView(a, dialog, runsBox) {
       },
     }, label);
   const trig = a.steps[0];
+  const going = a.runs.some((r) => r.status === 'running');
   const actions = a.can_write
     ? h(
         'div',
         { class: 'actions' },
-        canRunNow(a) &&
+        // While a run is going, it can be cancelled (a new one couldn't start anyway).
+        going &&
+          act('Cancel run', async () => {
+            const answer = await ask({
+              title: 'Cancel this run?',
+              body: [h('p', {}, h('strong', {}, a.name)), h('p', { class: 'muted' }, 'No more of its steps start. A step already running on GitHub runs to its end.')],
+              buttons: [{ key: 'cancel', label: 'Cancel run', cls: 'danger' }],
+              dismiss: 'Keep it going',
+            });
+            if (answer !== 'cancel') return false;
+            await api(`/chains/${a.id}/cancel`, { method: 'POST' });
+            toast('Run cancelled');
+          }, 'danger', 'Stop this run: no more of its steps start'),
+        !going &&
+          canRunNow(a) &&
           act('Run now', async () => {
             await api(`/chains/${a.id}/run`, { method: 'POST' });
             toast(`Started ${a.name}`);
@@ -4542,7 +4564,7 @@ function chainView(a, dialog, runsBox) {
       'div',
       { class: 'summary' },
       tile('Starts', trig ? `When ${trig.workflow_name} finishes` : '—', trig ? `${trig.owner}/${trig.repo} · on ${a.trigger_branch}${canRunNow(a) ? ' · or Run now' : ''}` : ''),
-      tile('Last run', last ? pill(lastKind === 'good' ? 'good' : lastKind === 'bad' ? 'bad' : lastKind === 'running' ? 'info' : 'muted', chainRunState(last)[1]) : 'never', last ? absTime(last.started_at) : ''),
+      tile('Last run', last ? pill(lastKind === 'good' ? 'good' : lastKind === 'bad' ? 'bad' : lastKind === 'running' ? 'warn' : 'muted', chainRunState(last)[1]) : 'never', last ? absTime(last.started_at) : ''),
       tile('Succeeded', done.length ? `${done.filter((r) => r.status === 'succeeded').length} of ${done.length}` : '—', done.length ? 'of its latest runs' : 'no finished runs yet'),
     ),
     h('h2', {}, 'Runs'),

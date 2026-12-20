@@ -14,7 +14,7 @@ import { type CronToAdd, EditError, type WorkflowChange, applyChange } from './w
 import { type FlowJob, type GhCron, type WorkflowInput, dispatchInfo, flowJobs, ghCrons, listDispatchable, listWorkflows } from './workflows.ts';
 import { changedInputs, parseJson, validTags } from './scheduleLabels.ts';
 import { MAX_STEPS, type Step, WHENS, type When, stepsLine, treeProblem } from './chains.ts';
-import { type ChainRow, parseSteps, runChainNow as startRunNow } from './chainRunner.ts';
+import { type ChainRow, cancelChainRun, parseSteps, runChainNow as startRunNow } from './chainRunner.ts';
 
 const MAX_INPUTS = 25;
 
@@ -78,6 +78,7 @@ export async function handleApi(req: Request, env: Env, url: URL): Promise<Respo
     if (method === 'DELETE') return deleteChain(env, access, id);
   }
   if ((m = /^\/chains\/(\d+)\/run$/.exec(path)) && method === 'POST') return runChainNow(env, session, access, Number(m[1]));
+  if ((m = /^\/chains\/(\d+)\/cancel$/.exec(path)) && method === 'POST') return cancelChain(env, session, access, Number(m[1]));
   if (path === '/destinations' && method === 'GET') return listDestinations(env, access);
   if (path === '/destinations' && method === 'POST') return createDestination(req, env, session, access);
   if (path === '/destinations/test' && method === 'POST') return testDestination(req, env, access);
@@ -1277,6 +1278,13 @@ async function runChainNow(env: Env, session: Session, access: Access, id: numbe
   const run = await env.DB.prepare(`SELECT status, error FROM chain_runs WHERE id = ?`).bind(runId).first<{ status: string; error: string | null }>();
   if (run?.status === 'failed') throw new HttpError(502, run.error || 'The trigger could not be started');
   return json({ ok: true, run_id: runId });
+}
+
+async function cancelChain(env: Env, session: Session, access: Access, id: number): Promise<Response> {
+  const a = await loadChain(env, access, id);
+  if (!canChangeChain(a, access)) throw new HttpError(403, 'You need write access to every repository this chain runs in');
+  if (!(await cancelChainRun(env, a.id, session.user.login))) throw new HttpError(409, 'It isn’t running');
+  return json({ ok: true });
 }
 
 /** The figures' scope from the query: one account, repo or workflow, or everything (null). */

@@ -52,6 +52,11 @@ const CHECK_AFTER_MS = 10 * 60_000;
 const CHECK_EVERY_MS = 5 * 60_000;
 /** A step written but never dispatched (the Worker stopped in between) is given up after this. */
 const LOST_DISPATCH_MS = 5 * 60_000;
+/**
+ * A run still going after this long is given up, so a step Exectly lost track of can't hold the chain
+ * forever. Ten steps of GitHub's longest job (6 hours) fit in it.
+ */
+const RUN_TIMEOUT_MS = 3 * 86_400_000;
 
 export function parseSteps(json: string): Step[] {
   try {
@@ -221,9 +226,31 @@ export async function onStepRun(env: Env, r: GhRun, completed: boolean): Promise
   return !!(await env.DB.prepare(`SELECT 1 FROM chain_steps WHERE workflow_run_id = ? AND triggered = 0 LIMIT 1`).bind(r.id).first());
 }
 
-/** Every minute: ask GitHub about a few steps that have been going a while without news. */
+/** Every minute: give up on runs going far too long, and ask GitHub about steps that have been quiet a while. */
 export async function tickChains(env: Env, now: number): Promise<void> {
+  await env.DB.prepare(
+    `UPDATE chain_runs SET status = 'failed', error = 'Gave up: still running after 3 days', completed_at = ?
+      WHERE status = 'running' AND started_at < ?`,
+  )
+    .bind(now, now - RUN_TIMEOUT_MS)
+    .run();
   await checkQuietSteps(env, now);
+}
+
+/** Cancel a chain's running run: nothing more of it starts. A step already running on GitHub runs to its end. */
+export async function cancelChainRun(env: Env, chainId: number, by: string): Promise<boolean> {
+  const r = await env.DB.prepare(
+    `UPDATE chain_runs SET status = 'cancelled', error = ?, completed_at = ? WHERE chain_id = ? AND status = 'running' RETURNING id`,
+  )
+    .bind(`Cancelled by ${by}`, Date.now(), chainId)
+    .first<{ id: number }>();
+  return !!r;
+}
+
+/** A step that can't go on: record why on it, and end its run as failed. */
+async function failStep(env: Env, stepId: number, runId: number, step: number, why: string): Promise<void> {
+  await env.DB.prepare(`UPDATE chain_steps SET error = ? WHERE id = ?`).bind(why, stepId).run();
+  await finish(env, runId, 'failed', `Step ${step + 1}: ${why}`);
 }
 
 async function checkQuietSteps(env: Env, now: number): Promise<void> {
@@ -238,7 +265,7 @@ async function checkQuietSteps(env: Env, now: number): Promise<void> {
   for (const l of lost.results) await finish(env, l.run_id, 'failed', `Step ${l.step + 1}: Exectly stopped before it could start it`);
 
   const quiet = await env.DB.prepare(
-    `SELECT st.id, st.workflow_run_id, a.account_id, r.steps_json, st.step
+    `SELECT st.id, st.run_id, st.workflow_run_id, a.account_id, r.steps_json, st.step
        FROM chain_steps st
        JOIN chain_runs r ON r.id = st.run_id
        JOIN chains a ON a.id = r.chain_id
@@ -248,18 +275,27 @@ async function checkQuietSteps(env: Env, now: number): Promise<void> {
       LIMIT ?3`,
   )
     .bind(now - CHECK_AFTER_MS, now - CHECK_EVERY_MS, MAX_CHECKS_PER_TICK)
-    .all<{ id: number; workflow_run_id: number; account_id: number; steps_json: string; step: number }>();
+    .all<{ id: number; run_id: number; workflow_run_id: number; account_id: number; steps_json: string; step: number }>();
   for (const q of quiet.results) {
     await env.DB.prepare(`UPDATE chain_steps SET checked_at = ? WHERE id = ?`).bind(now, q.id).run();
     const step = parseSteps(q.steps_json)[q.step];
+    if (!step) {
+      await failStep(env, q.id, q.run_id, q.step, 'the chain no longer has this step');
+      continue;
+    }
     const installation = await installationOf(env, q.account_id);
-    if (!step || installation === null) continue;
+    if (installation === null) {
+      await failStep(env, q.id, q.run_id, q.step, 'the App is no longer installed on this account, so Exectly can’t follow it');
+      continue;
+    }
     try {
       const token = await installationToken(env, installation);
       const r = await gh<GhRun>(token, 'GET', `/repos/${encodeURIComponent(step.owner)}/${encodeURIComponent(step.repo)}/actions/runs/${q.workflow_run_id}`);
       await onStepRun(env, r, r.status === 'completed');
     } catch (e) {
-      console.error('chain step check', q.id, e);
+      // Gone (deleted, or its repo is): it will never finish. Anything else is asked again later.
+      if (e instanceof GitHubError && e.status === 404) await failStep(env, q.id, q.run_id, q.step, 'its run is gone from GitHub');
+      else console.error('chain step check', q.id, e);
     }
   }
 }
