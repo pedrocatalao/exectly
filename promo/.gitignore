@@ -1,0 +1,2 @@
+# The montage renders from montage.html (node promo/capture.mjs montage.mp4); the video is not kept.
+*.mp4
