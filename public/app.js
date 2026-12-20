@@ -2385,13 +2385,13 @@ function tag(name, kind) {
 function triggerCell(r, ours, step = null) {
   // A step of a chain: which one, and which step.
   if (step) return trigger(tag('Chain', 'exectly'), h('a', { href: `#/chain/${step.chain_id}`, title: 'Open the chain' }, `${step.chain_name} · ${step.step === 0 ? 'trigger' : `step ${step.step + 1}`}`));
-  if (ours?.kind === 'schedule') return trigger(tag('Exectly.at', 'exectly'), lateness(ours.dispatched_at - ours.scheduled_for, true));
+  if (ours?.kind === 'schedule') return trigger(tag('Exectly', 'exectly'), lateness(ours.dispatched_at - ours.scheduled_for, true));
   if (ours) return trigger(tag('Run now'), actorLabel(r.actor));
   // Schedules dispatch as the App's bot (Run now uses the person's own login), so a
   // dispatch by the bot is a schedule even where Exectly has no record of it.
-  if (r.event === 'workflow_dispatch' && r.actor === state.me.bot_login) return trigger(tag('Exectly.at', 'exectly'), null);
+  if (r.event === 'workflow_dispatch' && r.actor === state.me.bot_login) return trigger(tag('Exectly', 'exectly'), null);
   // GitHub credits its own cron runs to whoever last edited the cron, so the lateness says more.
-  if (r.event === 'schedule') return trigger(tag('GitHub cron'), lateness(r.late_ms, false));
+  if (r.event === 'schedule') return trigger(tag('GitHub', 'github'), lateness(r.late_ms, false));
   return trigger(tag(eventLabel(r.event)), actorLabel(r.actor));
 }
 
@@ -2549,7 +2549,7 @@ function activityRow({ repo, run: r, ours, refused, step }) {
         'tr',
         { 'data-key': `refused-${refused.id}` },
         h('td', {}, h('div', { class: 'name-line' }, h('a', { class: 'name', href: `#/s/${refused.schedule_id}` }, refused.workflow_name), pill('bad', 'dispatch failed', refused.error)), h('span', { class: 'sub' }, `${repo.full_name} · ${refused.error}`)),
-        h('td', {}, trigger(refused.kind === 'manual' ? tag('Run now') : tag('Exectly.at', 'exectly'), h('span', { class: 'bad-text' }, 'not started'))),
+        h('td', {}, trigger(refused.kind === 'manual' ? tag('Run now') : tag('Exectly', 'exectly'), h('span', { class: 'bad-text' }, 'not started'))),
         h('td', { class: 'num' }, when(refused.dispatched_at)),
       )
     : h(
@@ -2596,8 +2596,8 @@ function tile(k, v, s, tagEl) {
  */
 function statTiles(s, upNext) {
   const finished = (s.succeeded || 0) + (s.failed || 0);
-  const ours = tile('Avg. delay', '', '', tag('Exectly.at', 'exectly'));
-  const theirs = tile('Avg. delay', '', '', tag('GitHub cron'));
+  const ours = tile('Avg. delay', '', '', tag('Exectly', 'exectly'));
+  const theirs = tile('Avg. delay', '', '', tag('GitHub', 'github'));
   const tiles = h(
     'div',
     { class: 'tiles' },
@@ -2786,7 +2786,7 @@ function runsTable(runs, withWorkflow, ghRuns = []) {
           withWorkflow && h('td', {}),
           h('td', { class: 'num' }, when(g.due_at ?? g.created_at)),
           h('td', { class: 'num' }, delayText(g.late_ms)),
-          h('td', {}, tag('GitHub cron')),
+          h('td', {}, tag('GitHub', 'github')),
         ),
       );
       continue;
@@ -2801,7 +2801,7 @@ function runsTable(runs, withWorkflow, ghRuns = []) {
           h('td', {}, h('a', { class: 'name', href: `#/s/${r.schedule_id}` }, r.workflow_name), h('span', { class: 'sub' }, `${r.owner}/${r.repo}`)),
         h('td', { class: 'num' }, when(r.scheduled_for)),
         h('td', { class: 'num' }, r.kind === 'schedule' ? delayText(r.dispatched_at - r.scheduled_for) : '—'),
-        h('td', {}, r.kind === 'manual' ? tag('Run now') : tag('Exectly.at', 'exectly')),
+        h('td', {}, r.kind === 'manual' ? tag('Run now') : tag('Exectly', 'exectly')),
       ),
     );
   }

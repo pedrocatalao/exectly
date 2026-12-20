@@ -203,13 +203,14 @@ td.num { font-variant-numeric: tabular-nums; white-space: nowrap; }
 td a.name { font-weight: 600; color: var(--text); }
 time { white-space: nowrap; }
 
-.pill { display: inline-block; padding: 0.1rem 0.55rem; border-radius: 999px; font-size: 0.78rem; font-weight: 650; white-space: nowrap; }
+/* Statuses are shaped like the tags (.tag): one size and face for every label in a row. */
+.pill { display: inline-block; padding: 0 0.35rem; border: 1px solid transparent; border-radius: 6px; font: 400 0.68rem/1.5 var(--mono); white-space: nowrap; }
 .pill.good { background: var(--good-soft); color: var(--good); }
 .pill.bad { background: var(--bad-soft); color: var(--bad); }
 .pill.warn { background: var(--warn-soft); color: var(--warn); }
 .pill.info { background: var(--info-soft); color: var(--info); }
 .actor { display: inline-flex; align-items: center; gap: 0.35rem; white-space: nowrap; }
-.bot-tag { border: 1px solid var(--border); border-radius: 999px; padding: 0 0.4rem; font-size: 0.7rem; font-weight: 600; line-height: 1.5; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+.bot-tag { padding: 0 0.35rem; border: 1px solid transparent; background: var(--surface-2); border-radius: 6px; font: 400 0.68rem/1.5 var(--mono); color: var(--muted); }
 .pill.muted { background: var(--surface-2); color: var(--muted); }
 a.pill:hover { text-decoration: none; filter: brightness(0.97); }
 
@@ -400,8 +401,11 @@ td a.name + .pill { margin-left: 0.4rem; vertical-align: 0.1em; }
 .good-text { color: var(--good); }
 .trigger { white-space: nowrap; }
 .trigger .sub { display: block; margin-top: 0.2rem; font-size: 0.82rem; }
-.tag { display: inline-block; padding: 0.05rem 0.45rem; border: 1px solid var(--border); border-radius: 6px; background: var(--surface-2); color: var(--text); font: 600 0.74rem/1.5 var(--mono); white-space: nowrap; }
-.tag.exectly { border-color: color-mix(in srgb, var(--info) 30%, transparent); background: var(--info-soft); color: var(--info); }
+.tag { display: inline-block; padding: 0 0.35rem; border: 1px solid transparent; border-radius: 6px; background: var(--surface-2); color: var(--text); font: 400 0.68rem/1.5 var(--mono); white-space: nowrap; }
+/* Exectly's own tags (Exectly, Chain) wear the logo's greens, lightening to the right as the mark does. */
+.tag.exectly { border-color: transparent; background: linear-gradient(135deg, #34d399, #6ee7b7 55%, #a7f3d0); color: #064e3b; }
+/* GitHub's own runs (its cron): black, as GitHub's mark is. */
+.tag.github { border-color: transparent; background: #000; color: #fff; }
 .contents { display: contents; }
 .section-title { display: flex; align-items: center; gap: 0.75rem; }
 .progress { display: inline-flex; align-items: center; gap: 0.45rem; color: var(--muted); font-size: 0.8rem; font-variant-numeric: tabular-nums; white-space: nowrap; opacity: 0; transition: opacity 0.3s ease; }
@@ -449,10 +453,10 @@ td a.name + .pill { margin-left: 0.4rem; vertical-align: 0.1em; }
 .tile .k .win { flex: 1; min-width: 0; overflow: hidden; }
 .tile .k .win:not(.fits) { mask-image: linear-gradient(90deg, #000 85%, transparent); -webkit-mask-image: linear-gradient(90deg, #000 85%, transparent); }
 .tile .k .ttl { display: inline-block; transition: transform 1.6s ease-in-out; }
-.tile .k .tag { flex: none; font-weight: 400; font-size: 0.68rem; padding: 0 0.35rem; }
+.tile .k .tag { flex: none; }
 /* Up next: the next run due anywhere, and a badge while runs are going (it opens them in Activity). */
 .tile.up-next .s { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.running-badge { flex: none; display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.05rem 0.5rem; border: 0; border-radius: 999px; background: var(--warn-soft); color: var(--warn); font-family: inherit; font-size: 0.72rem; font-weight: 650; line-height: 1.5; cursor: pointer; }
+.running-badge { flex: none; display: inline-flex; align-items: center; gap: 0.35rem; padding: 0 0.35rem; border: 1px solid transparent; border-radius: 6px; background: var(--warn-soft); color: var(--warn); font: 400 0.68rem/1.5 var(--mono); cursor: pointer; }
 .running-badge:hover { background: color-mix(in srgb, var(--warn) 22%, transparent); }
 .running-badge i { width: 0.45rem; height: 0.45rem; border-radius: 50%; background: currentColor; animation: running-pulse 1.6s ease-in-out infinite; }
 @keyframes running-pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.35; transform: scale(0.75); } }
@@ -668,10 +672,10 @@ main:has(> .home) { padding: 1rem 1.25rem 1.25rem; }
 
 /* ---- tags: what tells a workflow's schedules apart ---- */
 .sched-tags { display: flex; flex-wrap: wrap; gap: 0.25rem; margin-top: 0.3rem; white-space: normal; }
-.stag { display: inline-flex; align-items: center; gap: 0.2rem; max-width: 100%; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); border-radius: 999px; padding: 0 0.5rem; font-size: 0.75rem; line-height: 1.45rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-decoration: none; }
+.stag { display: inline-flex; align-items: center; gap: 0.2rem; max-width: 100%; border: 1px solid transparent; background: var(--surface-2); color: var(--text); border-radius: 6px; padding: 0 0.35rem; font: 400 0.68rem/1.5 var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-decoration: none; }
 a.stag:hover { border-color: var(--accent); }
 .stag.on { background: var(--accent-soft); border-color: var(--accent); }
-.stag.input { font-family: var(--mono); font-size: 0.72rem; border-radius: 6px; color: var(--muted); }
+.stag.input { color: var(--muted); }
 .page-head .sched-tags { margin-top: 0.5rem; }
 .chip.tag-filter { display: inline-flex; align-items: center; gap: 0.3rem; text-decoration: none; }
 .chip.tag-filter[hidden] { display: none; }
@@ -907,7 +911,7 @@ a.flow-job { text-decoration: none; }
 .wf-option .sub { color: var(--muted); font-size: 0.76rem; }
 .wf-option:not(.off):hover { background: var(--surface-2); }
 .wf-option.off { cursor: default; color: var(--muted); }
-.wf-option .badge { flex: none; font-size: 0.7rem; color: var(--muted); border: 1px solid var(--border); border-radius: 999px; padding: 0 0.45rem; white-space: nowrap; }
+.wf-option .badge { flex: none; color: var(--muted); padding: 0 0.35rem; border: 1px solid transparent; background: var(--surface-2); border-radius: 6px; font: 400 0.68rem/1.5 var(--mono); white-space: nowrap; }
 
 .chain-form [hidden] { display: none !important; }
 .seg button[data-k='success'].on { background: var(--good-soft); color: var(--good); }
