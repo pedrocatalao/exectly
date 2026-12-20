@@ -2772,16 +2772,29 @@ document.addEventListener('click', (e) => {
   setTimeout(() => b.classList.remove('glow'), GLOW_MS);
 });
 
-/** Exectly's schedule on or off: a switch, green when on. */
+/**
+ * Exectly's schedule on or off: a switch, green when on. Off is grey when someone paused it, red when
+ * Exectly did because it kept failing or can't run, and yellow while GitHub has the App uninstalled
+ * or suspended (it resumes by itself when that ends).
+ */
+const PAUSED_BY = { failures: 'bad', invalid: 'bad', uninstalled: 'warn', suspended: 'warn' };
 function enabledSwitch(s, path = `/schedules/${s.id}`, noun = 'schedule') {
+  const by = !s.enabled && PAUSED_BY[s.pause_kind];
+  const Noun = noun[0].toUpperCase() + noun.slice(1);
   const box = h('input', {
     type: 'checkbox',
     role: 'switch',
-    class: 'row-switch',
+    class: `row-switch${by ? ` paused-${by}` : ''}`,
     checked: s.enabled,
     disabled: !s.can_write,
-    'aria-label': s.enabled ? `${noun[0].toUpperCase() + noun.slice(1)} on: pause it` : `${noun[0].toUpperCase() + noun.slice(1)} off: resume it`,
-    title: s.can_write ? (s.enabled ? `On: click to pause this ${noun}` : `Off: click to resume this ${noun}`) : 'You need write access',
+    'aria-label': s.enabled ? `${Noun} on: pause it` : by ? `${s.paused_reason || `${Noun} paused by Exectly`}. Resume it` : `${Noun} off: resume it`,
+    title: !s.can_write
+      ? 'You need write access'
+      : s.enabled
+        ? `On: click to pause this ${noun}`
+        : by
+          ? `${s.paused_reason || 'Paused by Exectly'}. Click to resume it`
+          : `Off: click to resume this ${noun}`,
   });
   box.addEventListener('change', async () => {
     const enabled = box.checked; // the knob answers right away

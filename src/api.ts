@@ -805,11 +805,18 @@ async function updateSchedule(req: Request, env: Env, access: Access, id: number
 
   const now = Date.now();
   const timingChanged = cron !== s.cron || timezone !== s.timezone || enabled !== (s.enabled === 1);
-  const next = !enabled ? null : timingChanged || s.next_run_at === null ? nextRun(parseCron(cron), timezone, now) : s.next_run_at;
+  // A new next run only when the timing changed. Otherwise the row keeps the one it has now: the
+  // dispatcher may have claimed the slot read above while this request waited on GitHub, and
+  // writing that slot back would send it again.
+  // A row that lost its next run meanwhile (Exectly paused it) gets a fresh one, not none.
+  const recompute = !enabled || timingChanged || s.next_run_at === null;
+  const fresh = enabled ? nextRun(parseCron(cron), timezone, now) : null;
+  const next = recompute ? fresh : s.next_run_at;
   const resumed = enabled && s.enabled !== 1;
 
   await env.DB.prepare(
-    `UPDATE schedules SET cron = ?1, timezone = ?2, ref = ?3, inputs_json = ?4, enabled = ?5, next_run_at = ?6,
+    `UPDATE schedules SET cron = ?1, timezone = ?2, ref = ?3, inputs_json = ?4, enabled = ?5,
+            next_run_at = CASE WHEN ?13 OR next_run_at IS NULL THEN ?14 ELSE next_run_at END,
             changed_inputs_json = ?11, tags_json = ?12,
             failure_streak = CASE WHEN ?7 THEN 0 ELSE failure_streak END,
             pause_kind = CASE WHEN ?8 THEN NULL WHEN ?6 IS NULL AND pause_kind IS NULL THEN 'user' ELSE pause_kind END,
@@ -817,7 +824,7 @@ async function updateSchedule(req: Request, env: Env, access: Access, id: number
             updated_at = ?9
       WHERE id = ?10`,
   )
-    .bind(cron, timezone, ref, inputs, enabled ? 1 : 0, next, resumed ? 1 : 0, enabled ? 1 : 0, now, id, changed, tags)
+    .bind(cron, timezone, ref, inputs, enabled ? 1 : 0, next, resumed ? 1 : 0, enabled ? 1 : 0, now, id, changed, tags, recompute ? 1 : 0, fresh)
     .run();
   if (next !== s.next_run_at) await armClock(env);
   return getSchedule(env, access, id);
@@ -1102,6 +1109,7 @@ function chainApi(a: ChainRow, access: Access, runs: ReturnType<typeof runApi>[]
     trigger_branch: a.trigger_branch,
     tags: parseJson(a.tags_json, []),
     enabled: a.enabled === 1,
+    pause_kind: a.pause_kind,
     paused_reason: a.paused_reason,
     can_write: canChangeChain(a, access),
     runs,

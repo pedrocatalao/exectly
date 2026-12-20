@@ -131,6 +131,9 @@ input[type='checkbox']::before {
 input[type='checkbox']:checked { background: var(--good); }
 input[type='checkbox']:checked::before { transform: translateX(16px); }
 input[type='checkbox']:disabled { opacity: 0.5; cursor: default; }
+/* Off, but not by anyone's choice: red when Exectly paused it (it kept failing), yellow while GitHub has the App off. */
+input[type='checkbox'].paused-bad:not(:checked) { background: var(--bad); }
+input[type='checkbox'].paused-warn:not(:checked) { background: var(--running); }
 .row { display: grid; grid-template-columns: 1fr 1fr; gap: 0 1rem; }
 @media (max-width: 640px) { .row { grid-template-columns: 1fr; } }
 
