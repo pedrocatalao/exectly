@@ -1107,6 +1107,7 @@ function chainApi(a: ChainRow, access: Access, runs: ReturnType<typeof runApi>[]
     steps_line: stepsLine(steps),
     repo_ids: [...new Set(steps.map((s) => s.repo_id))],
     trigger_branch: a.trigger_branch,
+    trigger_outside: a.trigger_outside === 1,
     tags: parseJson(a.tags_json, []),
     enabled: a.enabled === 1,
     pause_kind: a.pause_kind,
@@ -1228,12 +1229,13 @@ async function createChain(req: Request, env: Env, session: Session, access: Acc
   const tags = validTags(body.tags);
   const steps = await validSteps(env, access, accountId, body.steps);
   const enabled = body.enabled !== false;
+  const outside = body.trigger_outside === true;
   const now = Date.now();
   const row = await env.DB.prepare(
-    `INSERT INTO chains (account_id, name, steps_json, trigger_repo_id, trigger_workflow_id, trigger_branch, tags_json, enabled, created_by, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+    `INSERT INTO chains (account_id, name, steps_json, trigger_repo_id, trigger_workflow_id, trigger_branch, trigger_outside, tags_json, enabled, created_by, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
   )
-    .bind(accountId, name, JSON.stringify(steps), ...triggerOf(steps), JSON.stringify(tags), enabled ? 1 : 0, session.user.id, now, now)
+    .bind(accountId, name, JSON.stringify(steps), ...triggerOf(steps), outside ? 1 : 0, JSON.stringify(tags), enabled ? 1 : 0, session.user.id, now, now)
     .first<{ id: number }>();
   return getChain(env, access, row!.id).then((r) => new Response(r.body, { status: 201, headers: r.headers }));
 }
@@ -1246,12 +1248,14 @@ async function updateChain(req: Request, env: Env, access: Access, id: number): 
   const tags = body.tags !== undefined ? JSON.stringify(validTags(body.tags)) : a.tags_json;
   const steps = body.steps !== undefined ? await validSteps(env, access, a.account_id, body.steps) : parseSteps(a.steps_json);
   const enabled = body.enabled !== undefined ? body.enabled === true : a.enabled === 1;
+  const outside = body.trigger_outside !== undefined ? body.trigger_outside === true : a.trigger_outside === 1;
   await env.DB.prepare(
     `UPDATE chains SET name = ?1, steps_json = ?2, trigger_repo_id = ?3, trigger_workflow_id = ?4, trigger_branch = ?5, tags_json = ?6, enabled = ?7,
-            pause_kind = CASE WHEN ?7 THEN NULL ELSE 'user' END, paused_reason = CASE WHEN ?7 THEN NULL ELSE paused_reason END, updated_at = ?8
+            pause_kind = CASE WHEN ?7 THEN NULL ELSE 'user' END, paused_reason = CASE WHEN ?7 THEN NULL ELSE paused_reason END, updated_at = ?8,
+            trigger_outside = ?10
       WHERE id = ?9`,
   )
-    .bind(name, JSON.stringify(steps), ...triggerOf(steps), tags, enabled ? 1 : 0, Date.now(), id)
+    .bind(name, JSON.stringify(steps), ...triggerOf(steps), tags, enabled ? 1 : 0, Date.now(), id, outside ? 1 : 0)
     .run();
   return getChain(env, access, id);
 }

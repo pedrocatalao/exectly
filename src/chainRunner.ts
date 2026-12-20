@@ -17,6 +17,7 @@ export interface ChainRow {
   trigger_repo_id: number;
   trigger_workflow_id: number;
   trigger_branch: string;
+  trigger_outside: number;
   tags_json: string;
   enabled: number;
   pause_kind: string | null;
@@ -99,7 +100,10 @@ export async function onRunFinished(env: Env, repoId: number, r: GhRun): Promise
     .bind(repoId, r.workflow_id, r.head_branch, MAX_STARTS_PER_RUN)
     .all<ChainRow>();
   const now = Date.now();
+  // A run of code from another repo (a pull request from a fork) starts only chains that allow it.
+  const outside = r.head_repository != null && r.head_repository.id !== repoId;
   for (const a of autos.results) {
+    if (outside && !a.trigger_outside) continue;
     if (nextStep(parseSteps(a.steps_json), 0, r.conclusion) < 0) continue; // nothing follows this result
     const busy = await isRunning(env, a.id);
     const run = await env.DB.prepare(

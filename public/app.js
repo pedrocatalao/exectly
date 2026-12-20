@@ -2772,6 +2772,11 @@ document.addEventListener('click', (e) => {
   setTimeout(() => b.classList.remove('glow'), GLOW_MS);
 });
 
+/** An (i) that shows its text when hovered, and to screen readers. Inside a label, clicking it toggles nothing. */
+function infoTip(text) {
+  return h('span', { class: 'info-tip', title: text, role: 'img', 'aria-label': text, onclick: (e) => e.preventDefault() }, 'i');
+}
+
 /**
  * Exectly's schedule on or off: a switch, green when on. Off is grey when someone paused it, red when
  * Exectly did because it kept failing or can't run, and yellow while GitHub has the App uninstalled
@@ -4835,6 +4840,12 @@ function chainForm({ chain, account, prefill = {}, onCancel } = {}) {
     const refHint = h('small');
     const inputsBox = h('div');
     const branchField = h('label', { class: 'field step-branch', hidden: true }, h('span', {}, 'Branch'), ref, refHint);
+    // The trigger only: whether runs of code from another repo (pull requests from forks) start the chain too.
+    n.outsideBox = !parent && h('input', { type: 'checkbox', role: 'switch', checked: !!chain?.trigger_outside });
+    const outsideField =
+      n.outsideBox &&
+      h('label', { class: 'check step-outside', hidden: true }, n.outsideBox, 'Also run when triggered from outside its repo',
+        infoTip('For example, pull requests from forks. Off, only runs from this repo start the chain.'));
     const details = h('div', { class: 'step-details', hidden: true }, inputsBox);
     const picker = workflowPicker({
       repos: reposOfAccount,
@@ -4862,6 +4873,7 @@ function chainForm({ chain, account, prefill = {}, onCancel } = {}) {
         n.pendingInputs = null;
         details.hidden = false;
         branchField.hidden = false;
+        if (outsideField) outsideField.hidden = false;
         if (root) draw(); // the box shows its name
       },
     });
@@ -4873,7 +4885,7 @@ function chainForm({ chain, account, prefill = {}, onCancel } = {}) {
       parent ? h('span', { class: 'step-cond' }, h('span', { class: 'sub' }, 'runs when the step before it'), seg) : h('span', { class: 'sub' }, 'the chain starts when it finishes'),
       parent && h('span', { class: 'step-tools' }, remove),
     );
-    n.card = h('div', { class: 'chain-step' }, head, h('div', { class: 'step-main' }, h('div', { class: 'field' }, h('span', {}, 'Workflow'), picker.box), branchField), details);
+    n.card = h('div', { class: 'chain-step' }, head, h('div', { class: 'step-main' }, h('div', { class: 'field' }, h('span', {}, 'Workflow'), picker.box), branchField), outsideField, details);
     n.number = (i) => (no.textContent = i === 0 ? 'Trigger' : `Step ${i + 1}`);
     n.value = () => {
       const v = picker.value;
@@ -4883,6 +4895,7 @@ function chainForm({ chain, account, prefill = {}, onCancel } = {}) {
       picker.reset();
       details.hidden = true;
       branchField.hidden = true;
+      if (outsideField) outsideField.hidden = true;
       inputsBox.replaceChildren();
     };
     if (init.repo_id) {
@@ -4929,7 +4942,7 @@ function chainForm({ chain, account, prefill = {}, onCancel } = {}) {
         }
         const steps = nodes.map((n) => ({ ...n.value(), parent: n.parent ? nodes.indexOf(n.parent) : null }));
         submit.disabled = true;
-        const body = { name: nameInput.value, steps, tags: tags.value() };
+        const body = { name: nameInput.value, steps, tags: tags.value(), trigger_outside: root.outsideBox.checked };
         try {
           if (editing) {
             await api(`/chains/${chain.id}`, { method: 'PATCH', body });

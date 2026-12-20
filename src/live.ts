@@ -44,6 +44,8 @@ export interface GhRun {
   run_started_at?: string | null;
   updated_at: string;
   actor?: { login: string } | null;
+  /** Where the run's code comes from: another repo for a pull request from a fork. */
+  head_repository?: { id: number } | null;
 }
 
 export function toRun(r: GhRun): Run {
