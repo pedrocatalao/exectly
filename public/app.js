@@ -2981,7 +2981,8 @@ async function fetchActions(repo, refresh) {
 function progressMeter() {
   const count = h('span', { class: 'count' });
   const fill = h('i');
-  const el = h('span', { class: 'progress', 'aria-live': 'polite' }, count, h('span', { class: 'bar', 'aria-hidden': 'true' }, fill));
+  // The bar, then the count on its right.
+  const el = h('span', { class: 'progress', 'aria-live': 'polite' }, h('span', { class: 'bar', 'aria-hidden': 'true' }, fill), count);
   let hide;
   el.set = (done, total) => {
     clearTimeout(hide);
