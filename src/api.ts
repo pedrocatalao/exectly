@@ -996,11 +996,12 @@ async function listRuns(env: Env, access: Access, url: URL): Promise<Response> {
           AND (?2 IS NULL OR s.account_id = ?2)
         ORDER BY r.dispatched_at DESC LIMIT ?3`,
     ).bind(accessibleIds(access), account ? Number(account) : null, limit),
-    // GitHub runs that were chain steps, so Activity can say which chain started them.
+    // GitHub runs that were part of a chain: Activity says which chain started a step (triggered = 0),
+    // and under Chained it lists them all, the runs that started a chain included (triggered = 1).
     env.DB.prepare(
-      `SELECT st.workflow_run_id, st.step, json_array_length(r.steps_json) AS steps, r.chain_id, a.name AS chain_name
+      `SELECT st.workflow_run_id, st.step, st.triggered, json_array_length(r.steps_json) AS steps, r.chain_id, a.name AS chain_name
          FROM chain_steps st JOIN chain_runs r ON r.id = st.run_id JOIN chains a ON a.id = r.chain_id
-        WHERE st.workflow_run_id IS NOT NULL AND st.triggered = 0 AND a.account_id IN (SELECT value FROM json_each(?1))
+        WHERE st.workflow_run_id IS NOT NULL AND a.account_id IN (SELECT value FROM json_each(?1))
           AND (?2 IS NULL OR a.account_id = ?2)
         ORDER BY st.id DESC LIMIT 300`,
     ).bind(JSON.stringify(access.accounts.map((a) => a.id)), account ? Number(account) : null),
