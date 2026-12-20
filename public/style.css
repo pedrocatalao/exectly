@@ -261,7 +261,7 @@ html:not(.signed-in) #app > .boot { display: none; }
 .lp-eyebrow { margin: 0 0 0.9rem; font-size: 0.8rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--brand); }
 .lp-hero h1 { font-size: clamp(2.1rem, 4.6vw, 3.3rem); line-height: 1.08; letter-spacing: -0.035em; font-weight: 800; margin: 0 0 1.1rem; }
 .lp-hero h1 em { font-style: normal; color: var(--brand); }
-.lp-hero h1 .exec { color: var(--info); } /* Exec-ute, as in Exec-tly */
+.lp-hero h1 .exec { color: var(--info); } /* Execute, as exactly is red: the two words the name is made of */
 .lp-sub { font-size: 1.1rem; line-height: 1.6; color: var(--muted); margin: 0 0 2rem; max-width: 34rem; }
 .lp-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 1.25rem; }
 .lp-cta { display: inline-flex; align-items: center; gap: 0.6rem; padding: 0.8rem 1.35rem; font-size: 1rem; font-weight: 650; background: var(--text); color: var(--bg); border-color: var(--text); border-radius: 10px; }
