@@ -640,7 +640,8 @@ async function renderHome(seq, sel, force = false) {
     icon('refresh', 'glyph'),
   );
   let shown = null; // this page's `home`, once it's up
-  const status = h('div', { class: 'top-status' }, refreshButton, h('span', { class: 'top-note' }, updated, progress));
+  // Left of the search: when the page last heard from GitHub (or the repos loading), then refresh.
+  const status = h('div', { class: 'top-status' }, h('span', { class: 'top-note' }, updated, progress), refreshButton);
   shell({ status }, h('div', { class: 'loading' }, 'Loading…'));
   const [{ schedules: firstSchedules }, { runs: firstOurs, chain_steps: firstSteps }, { chains: firstChains }] = await Promise.all([
     api('/schedules'),
@@ -1755,7 +1756,8 @@ async function renderHome(seq, sel, force = false) {
   await loadStats();
   if (!alive()) return;
   // Notifications sits just left of the search, the two centred together.
-  shell({ status, search: h('div', { class: 'top-find' }, notifyLink, searchBox) }, root);
+  // Refresh sits left of the search, notifications right of it.
+  shell({ status: notifyLink, search: h('div', { class: 'top-find' }, status, searchBox) }, root);
   state.home = home;
   shown = home;
   if (state.pendingReveal) {

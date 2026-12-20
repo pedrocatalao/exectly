@@ -478,13 +478,19 @@ td a.name + .pill { margin-left: 0.4rem; vertical-align: 0.1em; }
 
 /* ---- the page: the figures, then three panes ---- */
 .top-status { display: flex; align-items: center; gap: 0.5rem; }
-/* Right of the search: refresh, then when the page last heard from GitHub (or the repos loading). */
-.top.with-search .top-status { margin-right: auto; }
-/* Left of it: notifications. */
-/* As far from the search as refresh is on the other side: the top bar's own gap. */
+/* Right of the search: notifications, as far from it as refresh is on the other side (the top bar's own gap). */
+.top.with-search .top-right > .notify-btn { flex: none; margin-right: auto; text-decoration: none; }
+/* Left of it: when the page last heard from GitHub (or the repos loading), then refresh. */
 .top-find { display: flex; align-items: center; gap: 1rem; min-width: 0; }
-.top-find .notify-btn { flex: none; text-decoration: none; }
+.top-find .top-status { flex: none; }
 .top-note { display: inline-flex; align-items: center; min-width: 0; }
+/* A set width, right-aligned against refresh: the search stays put as the text changes. */
+.top-find .top-note { width: 9.5rem; justify-content: flex-end; }
+/* Wide screens: the search alone is centred on the window, refresh and its note hanging off its left. */
+@media (min-width: 1100px) {
+  .top.with-search .top-find { position: relative; }
+  .top.with-search .top-find .top-status { position: absolute; right: calc(100% + 1rem); top: 50%; transform: translateY(-50%); }
+}
 .top-status .updated { color: var(--muted); font-size: 0.8rem; white-space: nowrap; }
 .top-note .progress:not(.on) { display: none; }
 .top-note:has(.progress.on) .updated { display: none; }
