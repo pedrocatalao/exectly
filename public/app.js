@@ -630,6 +630,8 @@ async function renderHome(seq, sel, force = false) {
       'aria-label': 'Refresh',
       title: 'Load everything again',
       onclick: () => {
+        // Once the page is up, everything is read again in place: what's selected, open or scrolled stays put.
+        if (shown && shown === state.home && seq === renderSeq) return shown.refresh();
         const again = ++renderSeq;
         quietSeq = again;
         renderHome(again, sel, true).catch((e) => again === renderSeq && e.message !== 'Signed out' && showError(e));
@@ -637,6 +639,7 @@ async function renderHome(seq, sel, force = false) {
     },
     icon('refresh', 'glyph'),
   );
+  let shown = null; // this page's `home`, once it's up
   const status = h('div', { class: 'top-status' }, refreshButton, h('span', { class: 'top-note' }, updated, progress));
   shell({ status }, h('div', { class: 'loading' }, 'Loading…'));
   const [{ schedules: firstSchedules }, { runs: firstOurs, chain_steps: firstSteps }, { chains: firstChains }] = await Promise.all([
@@ -679,6 +682,7 @@ async function renderHome(seq, sel, force = false) {
     schedVersion++;
   };
   takeSchedules(firstSchedules, firstOurs, firstSteps);
+  let lastRead = JSON.stringify([firstSchedules, firstOurs, firstSteps, firstChains]); // what reloadSchedules last took
 
   let filters = applyRepoFilters(state.repos);
   const dataFor = new Map(); // repo id → GitHub's workflows and runs
@@ -1333,6 +1337,17 @@ async function renderHome(seq, sel, force = false) {
     more.textContent = 'Show older';
     drawRuns();
   };
+  // A run's row, kept while nothing it shows has changed: rebuilt, it would lose the pointer's hover.
+  // "2 hours ago" and the like are written again once a minute.
+  const rowMemo = new WeakMap();
+  const rowOf = (x) => {
+    const minute = Math.floor(Date.now() / 60_000);
+    const hit = rowMemo.get(x.run || x.refused);
+    if (hit && hit.repo === x.repo && hit.ours === x.ours && hit.step === x.step && hit.minute === minute) return hit.tr;
+    const tr = activityRow(x);
+    rowMemo.set(x.run || x.refused, { repo: x.repo, ours: x.ours, step: x.step, minute, tr });
+    return tr;
+  };
   const drawRuns = (animate = false) => {
     for (const c of statusChips) {
       c.classList.toggle('on', c.dataset.status === sel.status);
@@ -1384,7 +1399,7 @@ async function renderHome(seq, sel, force = false) {
       runBody.replaceChildren(table, moreRow);
       animate = false;
     }
-    const trs = rows.map(activityRow);
+    const trs = rows.map(rowOf);
     for (const tr of trs) tr.classList.toggle('kbd-cursor', tr.dataset.key === runKey);
     syncRows(tbody, trs, animate);
     updateFlow();
@@ -1618,7 +1633,9 @@ async function renderHome(seq, sel, force = false) {
       if (!dataFor.has(repo.id)) errors.set(repo.id, `${repo.full_name}: ${err.message}`);
     } else {
       errors.delete(repo.id);
-      dataFor.set(repo.id, data);
+      // Read again and unchanged: keep the old copy, so its rows on screen aren't built again.
+      const prev = dataFor.get(repo.id);
+      dataFor.set(repo.id, prev && sameActions(prev, data) ? prev : data);
     }
     drawSoon();
   };
@@ -1685,16 +1702,34 @@ async function renderHome(seq, sel, force = false) {
     async reloadSchedules() {
       const [{ schedules: list }, { runs, chain_steps }, { chains: chainList }] = await Promise.all([api('/schedules'), api('/runs?limit=100'), api('/chains')]);
       if (!alive()) return;
-      takeChains(chainList);
-      takeSchedules(list, runs, chain_steps);
-      drawAutoPanel();
+      const read = JSON.stringify([list, runs, chain_steps, chainList]);
+      if (read !== lastRead) {
+        lastRead = read;
+        takeChains(chainList);
+        takeSchedules(list, runs, chain_steps);
+        drawAutoPanel();
+      }
       statsKey = null; // read the figures again
       loadStats();
       drawAll();
     },
+    /** The refresh button: schedules, Exectly's runs, the figures and every repo's workflows and runs, read again. */
+    async refresh() {
+      if (refreshing) return;
+      refreshing = true;
+      try {
+        await Promise.all([
+          home.reloadSchedules().catch((e) => e.message !== 'Signed out' && toast(e.message, 'bad')),
+          loadAll(filters.shown, { force: true }),
+        ]);
+      } finally {
+        refreshing = false;
+      }
+    },
     workflowName: wfName,
     onKey,
   };
+  let refreshing = false;
   root.addEventListener('pointerdown', onPointer);
   root.addEventListener('click', onClickDone);
   // A row that's re-inserted, or shown again (another pane on a narrow screen), starts its animation over.
@@ -1715,6 +1750,7 @@ async function renderHome(seq, sel, force = false) {
   // Notifications sits just left of the search, the two centred together.
   shell({ status, search: h('div', { class: 'top-find' }, notifyLink, searchBox) }, root);
   state.home = home;
+  shown = home;
   if (state.pendingReveal) {
     home.reveal(state.pendingReveal);
     state.pendingReveal = null;
@@ -2349,7 +2385,10 @@ async function syncRows(tbody, rows, animate) {
   }
   const before = new Map();
   if (motion) for (const [k, tr] of old) if (keys.has(k)) before.set(k, tr.getBoundingClientRect().top);
-  tbody.replaceChildren(...rows);
+  // Only what's out of place moves: a row taken out and put back loses the pointer's hover, so the rest stay put.
+  const next = new Set(rows);
+  for (const tr of [...tbody.children]) if (!next.has(tr)) tr.remove();
+  rows.forEach((tr, i) => tbody.children[i] !== tr && tbody.insertBefore(tr, tbody.children[i] || null));
   // Rows that faded out may be shown again later (they're kept per repo): make them visible again.
   for (const tr of leaving) if (tr._fade) (tr._fade.cancel(), (tr._fade = null));
   if (!motion) return;
@@ -3124,6 +3163,11 @@ function mergeRun(data, run) {
     w.id === run.workflow_id && (!w.last_run || w.last_run.id === run.id || w.last_run.created_at <= run.created_at) ? { ...w, last_run: run } : w,
   );
   return { ...data, runs, workflows };
+}
+
+/** Two reads of a repo's workflows and runs that say the same (when they were read aside). */
+function sameActions(a, b) {
+  return a.workflows.length === b.workflows.length && a.runs.length === b.runs.length && JSON.stringify([a.workflows, a.runs]) === JSON.stringify([b.workflows, b.runs]);
 }
 
 /** Fetched data can be older than a pushed change (the server caches it briefly): keep the newer. */
