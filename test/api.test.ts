@@ -136,3 +136,33 @@ test('an account found reinstalled without its webhook is reconnected, and no lo
   assert.deepEqual(w.db.rows(`SELECT installation_id, uninstalled_at FROM accounts`), [{ installation_id: 900, uninstalled_at: null }]);
   assert.deepEqual(w.db.rows(`SELECT enabled, pause_kind FROM schedules WHERE id = ?`, id), [{ enabled: 1, pause_kind: null }]);
 });
+
+test('a chain run after an edit uses the edited steps, and the run before it is told apart', async (t) => {
+  const w = await setup(t);
+  appWorkflows(w);
+  let runs = 7000;
+  w.github
+    .on('POST /app/installations/*/access_tokens', { token: 'installation-token', expires_at: new Date(NOW + 3_600_000).toISOString() })
+    .on('POST /repos/acme/app/actions/workflows/55/dispatches', () => Response.json({ workflow_run_id: ++runs, run_url: '', html_url: '' }))
+    .on('POST /repos/acme/app/actions/runs/7001/cancel', {});
+  const send = async (method: string, path: string, json?: unknown) => {
+    const res = await w.request(path, { method, cookie: w.cookie, json });
+    assert.ok(res.ok, `${method} ${path}: ${res.status}`);
+    return (await res.json()) as { chain: { id: number; runs: { latest: boolean }[] } };
+  };
+  const steps = (env: string) => [{ repo_id: 11, workflow_id: 55, ref: 'main', inputs: { env } }];
+  const latest = async (id: number) => (await send('GET', `/api/chains/${id}`)).chain.runs.map((r) => r.latest);
+
+  const { chain } = await send('POST', '/api/chains', { account_id: 100, name: 'Release', steps: steps('staging') });
+  await send('POST', `/api/chains/${chain.id}/run`);
+  await send('PATCH', `/api/chains/${chain.id}`, { name: 'Renamed', steps: steps('staging') });
+  assert.deepEqual(await latest(chain.id), [true]);
+  await send('PATCH', `/api/chains/${chain.id}`, { steps: steps('prod') });
+  assert.deepEqual(await latest(chain.id), [false]);
+
+  await send('POST', `/api/chains/${chain.id}/cancel`);
+  await send('POST', `/api/chains/${chain.id}/run`);
+  assert.deepEqual(await latest(chain.id), [true, false]);
+  const sent = w.github.calls.filter((c) => c.url.pathname.endsWith('/dispatches')).map((c) => (c.body as { inputs: { env: string } }).inputs.env);
+  assert.deepEqual(sent, ['staging', 'prod']);
+});
