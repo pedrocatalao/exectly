@@ -300,7 +300,7 @@ export async function renderHome(seq, sel, force = false) {
     },
     /** A schedule's modal opened: pick its workflow underneath, for when it closes. */
     reveal(s) {
-      const next = { ...page.sel, org: page.sel.org && page.sel.org !== s.account ? null : page.sel.org, repo: page.sel.repo && page.sel.repo !== s.repo_id ? s.repo_id : page.sel.repo, wf: s.workflow_id };
+      const next = { ...page.sel, org: page.sel.org && page.sel.org !== s.account ? null : page.sel.org, repo: page.sel.repo && page.sel.repo !== s.repo_id ? s.repo_id : page.sel.repo, wf: s.workflow_id, chain: null };
       state.homeHref = homeHref(norm(next));
       pendingLevel = 'runs';
       home.select(next);

@@ -36,7 +36,7 @@ export function buildWorkflowsPane(page) {
     history.replaceState(null, '', homeHref(page.sel));
     state.homeHref = homeHref(page.sel);
     drawWorkflows(true);
-    // Under Chained, Activity shows chain runs; elsewhere, the workflows' runs.
+    // Under Chained, Activity shows only chain runs (with a chain picked, that chain's, under any of them).
     page.drawRuns(true);
   };
   /** Show only the schedules with this tag ('' for all again), and the runs of their workflows. */
@@ -186,7 +186,7 @@ export function buildWorkflowsPane(page) {
     placed.then(() => alive() && gen === wfList._gen && markMatches(items, needle()));
   };
   /** A chain on a workflow's row: its flow opens under Activity, and its row is picked, the cursor on it.
-   * Under Chained, Activity shows the chain's runs, not the workflow's. A click always picks: Esc goes back. */
+   * Activity shows the chain's runs, not the workflow's. A click always picks: Esc goes back. */
   const pickChain = (el) => {
     const id = Number(el.dataset.chain);
     const wf = Number(el.closest('.wf-item')?.dataset.wf) || null;

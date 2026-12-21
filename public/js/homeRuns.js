@@ -57,11 +57,18 @@ export function buildRunsPane(page) {
     const seen = new Set(recent.map((r) => r.id));
     return [...recent, ...older.filter((r) => !seen.has(r.id))];
   };
+  /** The chain picked in Workflows, whichever of All, Scheduled or Chained is on. */
+  const chainPicked = () => (page.sel.chain ? page.chains.find((x) => x.id === page.sel.chain) || null : null);
+  /** The repos whose runs Activity lists: the ones shown, or with a chain picked, every repo it runs in. */
+  const runRepos = () => {
+    const a = chainPicked();
+    return a ? page.filters.shown.filter((r) => a.repo_ids.includes(r.id)) : shownRepos();
+  };
   const showOlder = async () => {
     more.disabled = true;
     more.textContent = 'Loading…';
     page.limit += 100;
-    const want = shownRepos().filter((r) => !noOlder.has(r.id) && dataFor.has(r.id));
+    const want = runRepos().filter((r) => !noOlder.has(r.id) && dataFor.has(r.id));
     await Promise.all(
       want.map(async (repo) => {
         const mine = runsOf(repo);
@@ -97,19 +104,21 @@ export function buildRunsPane(page) {
       c.href = homeHref({ ...page.sel, status: c.dataset.status });
     }
     const chained = page.sel.show === 'chained';
-    const pickedChain = chained && page.sel.chain ? page.chains.find((x) => x.id === page.sel.chain) || null : null;
+    const pickedChain = chainPicked();
     const wf = pickedChain ? null : page.sel.wf;
     runPane.classList.toggle('one-wf', Boolean(wf));
     const acct = acctOf();
     const repo = repoOf();
+    // Out of a chain: to every chain's runs under Chained, else to the workflow its line is under.
+    const unpick = chained ? 'Show every chain’s runs' : 'Show the workflow’s runs';
     runTitle.replaceChildren(
       ...(pickedChain
-        ? [h('span', { class: 'ttl' }, pickedChain.name), h('button', { class: 'btn icon-btn clear', type: 'button', 'aria-label': 'Show every chain’s runs', title: 'Show every chain’s runs', onclick: () => go({ chain: null }) }, icon('close', 'glyph'))]
+        ? [h('span', { class: 'ttl' }, pickedChain.name), h('button', { class: 'btn icon-btn clear', type: 'button', 'aria-label': unpick, title: unpick, onclick: () => go(chained ? { chain: null, wf: null } : { chain: null }) }, icon('close', 'glyph'))]
         : wf
         ? [h('span', { class: 'ttl' }, wfName(wf) || 'Workflow'), h('button', { class: 'btn icon-btn clear', type: 'button', 'aria-label': 'Show every workflow’s runs', title: 'Show every workflow’s runs', onclick: () => go({ wf: null }) }, icon('close', 'glyph'))]
         : [h('span', { class: 'ttl' }, 'Activity'), h('span', { class: 'muted scope' }, `${chained ? 'chains · ' : ''}${repo ? repo.full_name : acct ? acct.login : 'all repositories'}${needle() ? ` · “${page.sel.q.trim()}”` : ''}`)]),
     );
-    const repos = shownRepos();
+    const repos = runRepos();
     const shownErrors = repos.filter((r) => errors.has(r.id) && !dataFor.has(r.id));
     runBanner.replaceChildren(shownErrors.length ? h('div', { class: 'banner warn' }, `Could not read ${shownErrors.length} ${shownErrors.length === 1 ? 'repository' : 'repositories'}: ${errors.get(shownErrors[0].id)}`) : '');
     if (!repos.length) {
@@ -118,11 +127,11 @@ export function buildRunsPane(page) {
     }
     // Nothing picked, a search on: the runs of the workflows it leaves.
     const wanted = (id) => (wf ? id === wf : !page.matchedWfs || page.matchedWfs.has(id));
-    // Under Chained: only runs that were part of a chain (the picked one's, across its workflows).
-    const inChains = (run) => !chained || (pickedChain ? (page.chainRuns.get(run.id) || []).includes(pickedChain.id) : page.chainRuns.has(run.id));
+    // With a chain picked, its runs, across its workflows; else under Chained, only runs that were part of a chain.
+    const inChains = (run) => (pickedChain ? (page.chainRuns.get(run.id) || []).includes(pickedChain.id) : !chained || page.chainRuns.has(run.id));
     const all = repos.flatMap((r) => runsOf(r).filter((run) => (pickedChain || wanted(run.workflow_id)) && inChains(run)).map((run) => ({ repo: r, run, ours: page.ourRun.get(run.id), step: page.stepByRun.get(run.id) })));
     const byName = new Map(repos.map((r) => [r.full_name, r]));
-    const failedDispatches = !chained && (page.sel.status === 'all' || page.sel.status === 'failed')
+    const failedDispatches = !chained && !pickedChain && (page.sel.status === 'all' || page.sel.status === 'failed')
       ? page.refused
           .filter((r) => byName.has(`${r.owner}/${r.repo}`) && wanted(page.scheduleById.get(r.schedule_id)?.workflow_id))
           .map((r) => ({ repo: byName.get(`${r.owner}/${r.repo}`), refused: r, at: r.dispatched_at }))
@@ -136,7 +145,7 @@ export function buildRunsPane(page) {
     moreRow.hidden = !(matching.length > page.limit || repos.some((r) => dataFor.has(r.id) && !noOlder.has(r.id)));
     if (!rows.length) {
       tbody.replaceChildren();
-      return runBody.replaceChildren(h('p', { class: 'muted pane-empty' }, progress.busy ? 'Loading runs…' : 'No runs match.'), moreRow);
+      return runBody.replaceChildren(h('p', { class: 'muted pane-empty' }, progress.busy ? 'Loading runs…' : pickedChain && page.sel.status === 'all' ? 'No recent runs of this chain.' : 'No runs match.'), moreRow);
     }
     if (!runBody.contains(table)) {
       runBody.replaceChildren(table, moreRow);
