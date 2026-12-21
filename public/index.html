@@ -88,10 +88,13 @@
     <div id="app">
       <div class="boot">Loading…</div>
       <main class="landing">
-        <header class="lp-nav">
-          <a class="lp-brand" href="/"><img src="/logo.png" alt="" width="52" height="52" />Exectly.at</a>
-          <a class="btn small" href="/auth/login">Sign in</a>
-        </header>
+        <div class="lp-top">
+          <header class="lp-nav">
+            <a class="lp-brand" href="/"><img src="/logo.png" alt="" width="44" height="44" />Exectly.at</a>
+            <!-- Shown only once the hero's button has scrolled away (js/landing.js). -->
+            <a class="btn small lp-nav-cta" href="/auth/login"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg><span class="lp-short">Sign in</span><span class="lp-long">Sign in with GitHub</span></a>
+          </header>
+        </div>
 
         <section class="lp-hero">
           <div class="lp-copy">
@@ -101,14 +104,17 @@
               Schedules that start on the minute, where GitHub’s <code>on: schedule</code> runs late or not at all.
               Chains that run one workflow after another. And every workflow and run across your repos, on one page.
             </p>
-            <div class="lp-actions">
+            <div class="lp-actions" id="lp-hero-cta">
               <a class="btn lp-cta" href="/auth/login"><svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>Sign in with GitHub</a>
-              <a class="lp-more" href="#faq">Why is GitHub late? →</a>
+              <a class="lp-more" href="#why-late">Why is GitHub late? →</a>
             </div>
           </div>
 
-          <figure class="lp-compare">
+          <!-- The final picture; js/landing.js rewinds it and plays it once. -->
+          <figure class="lp-compare" id="lp-race">
             <figcaption>A run due at <strong>09:00</strong>, for example</figcaption>
+            <!-- The time ticking from 09:00 as the bars grow, shown above the caption (js/landing.js). -->
+            <div class="lp-clock" hidden><strong>09:47</strong><span>now</span></div>
             <div class="lp-row is-late">
               <span class="lp-who">GitHub <code>schedule</code></span>
               <span class="lp-bar"><i style="width: 78%"></i></span>
@@ -122,24 +128,77 @@
           </figure>
         </section>
 
-        <section class="lp-features" aria-label="Features">
-          <div>
-            <h2>On the minute</h2>
-            <p>Dispatched the second its minute starts, in your time zone, daylight saving included.</p>
-          </div>
-          <div>
-            <h2>Every workflow, one page</h2>
-            <p>All workflows and runs across your repos and organizations, updating live.</p>
-          </div>
-          <div>
-            <h2>Follows GitHub</h2>
-            <p>A GitHub App on the repos you pick. Who sees and changes what mirrors GitHub.</p>
-          </div>
-        </section>
+        <!-- A hint near the window's bottom that there's more below: it fades while the page scrolls and comes
+             back once scrolling stops, while there's still more. js/landing.js shows it, so without it there's none. -->
+        <div class="lp-scroll-wrap" hidden>
+          <a class="lp-scroll" href="#how-it-works" aria-label="Scroll down">
+            <span class="lp-mouse" aria-hidden="true"><span class="lp-wheel"></span></span>
+            <span class="lp-chevrons" aria-hidden="true"><i></i></span>
+          </a>
+        </div>
+
+        <!-- Each chapter's scene is drawn as it ends; js/landing.js rewinds it and plays it once, when it scrolls into view. -->
+        <div class="lp-story" id="how-it-works">
+          <section class="lp-chapter" data-scene="schedule">
+            <div class="lp-chapter-copy">
+              <p class="lp-eyebrow">Schedules</p>
+              <h2>Your cron, in your time zone</h2>
+              <p>Write the cron you already know, pick a time zone, and see the next runs before you save. Dispatched the second its minute starts, daylight saving included.</p>
+            </div>
+            <div class="lp-scene" aria-hidden="true">
+              <div class="lp-fields">
+                <div><p class="lp-label">Workflow</p><div class="lp-input">Nightly backup · acme-labs/site</div></div>
+                <div><p class="lp-label">Time zone</p><div class="lp-input">Europe/Lisbon</div></div>
+              </div>
+              <p class="lp-label">Cron</p>
+              <div class="lp-input lp-mono"><span class="lp-typed">0 9 * * 1-5</span><span class="lp-caret"></span></div>
+              <div class="lp-preview">
+                <strong>At 09:00, Monday to Friday <span>(Europe/Lisbon)</span></strong>
+                <ol class="lp-next"><li>Monday, 09:00</li><li>Tuesday, 09:00</li><li>Wednesday, 09:00</li></ol>
+              </div>
+              <div class="lp-saved"><span class="btn small">Saved</span></div>
+            </div>
+          </section>
+
+          <section class="lp-chapter" data-scene="chain">
+            <div class="lp-chapter-copy">
+              <p class="lp-eyebrow">Chains</p>
+              <h2>One workflow after another</h2>
+              <p>Start a workflow when another finishes: on success, on failure, or either, across repositories, up to 10 steps.</p>
+            </div>
+            <div class="lp-scene lp-chain" aria-hidden="true">
+              <svg viewBox="-2 6 524 182">
+                <path class="lp-link lp-ok" d="M150 38 H185" />
+                <path class="lp-link lp-ok" d="M335 38 H370" />
+                <path class="lp-link lp-fail" d="M75 66 C75 150, 120 153, 185 153" />
+                <text class="lp-fail-label" x="96" y="104">if it fails</text>
+                <g class="lp-node"><rect x="0" y="10" width="150" height="56" rx="11" /><circle class="lp-dot lp-done" cx="18" cy="38" r="5.5" /><text x="32" y="35">Build notes</text><text class="lp-sub" x="32" y="53">acme-labs/notes</text></g>
+                <g class="lp-node"><rect x="185" y="10" width="150" height="56" rx="11" /><circle class="lp-dot lp-done" cx="203" cy="38" r="5.5" /><text x="217" y="35">Update site</text><text class="lp-sub" x="217" y="53">acme-labs/site</text></g>
+                <g class="lp-node"><rect x="370" y="10" width="150" height="56" rx="11" /><circle class="lp-dot lp-done" cx="388" cy="38" r="5.5" /><text x="402" y="35">Publish</text><text class="lp-sub" x="402" y="53">acme-labs/site</text></g>
+                <g class="lp-node"><rect x="185" y="125" width="150" height="56" rx="11" /><circle class="lp-dot" cx="203" cy="153" r="5.5" /><text x="217" y="150">Notify on-call</text><text class="lp-sub" x="217" y="168">acme-labs/ops</text></g>
+              </svg>
+              <div class="lp-chain-foot"><span>Release chain</span><span class="lp-chain-status"><b class="good-text">succeeded</b> · took 4m 12s</span></div>
+            </div>
+          </section>
+
+          <section class="lp-chapter" data-scene="activity">
+            <div class="lp-chapter-copy">
+              <p class="lp-eyebrow">One page</p>
+              <h2>Every run, as it happens</h2>
+              <p>Every workflow and run across your repositories and organizations, updating live, with how late GitHub’s own cron has been.</p>
+            </div>
+            <div class="lp-scene" aria-hidden="true">
+              <div class="lp-run"><div><span class="lp-run-name">Update site</span> <span class="pill good lp-first">success</span><div class="lp-run-sub">acme-labs/site · main</div></div><div class="lp-run-when"><span class="tag">Chain</span><div>just now</div></div></div>
+              <div class="lp-run"><div><span class="lp-run-name">Build notes</span> <span class="pill good">success</span><div class="lp-run-sub">acme-labs/notes · main</div></div><div class="lp-run-when"><span class="tag">Exectly</span><div class="good-text">on time · +0.4s</div></div></div>
+              <div class="lp-run"><div><span class="lp-run-name">Nightly backup</span> <span class="pill good">success</span><div class="lp-run-sub">acme-labs/site · main</div></div><div class="lp-run-when"><span class="tag">Exectly</span><div class="good-text">on time · +0.3s</div></div></div>
+              <div class="lp-run"><div><span class="lp-run-name">Lint</span> <span class="pill bad">failure</span><div class="lp-run-sub">acme-labs/notes · push</div></div><div class="lp-run-when"><div>14 min ago</div></div></div>
+            </div>
+          </section>
+        </div>
 
         <section class="lp-faq" id="faq">
           <h2>Questions</h2>
-          <details>
+          <details id="why-late">
             <summary>Why is my GitHub Actions scheduled workflow not running on time?</summary>
             <p>
               GitHub runs <code>on: schedule</code> on a best-effort basis: scheduled runs are delayed when GitHub Actions is busy,
@@ -196,5 +255,6 @@
     </footer>
     <div id="toasts" aria-live="polite"></div>
     <script type="module" src="/app.js"></script>
+    <script type="module" src="/js/landing.js"></script>
   </body>
 </html>

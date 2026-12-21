@@ -27,7 +27,7 @@ export function navigate(href) {
 }
 
 // Links to the page's own paths change the page without loading it again. A link opened in a new
-// tab, a file (/privacy) or an anchor within the page (#faq) is left to the browser.
+// tab, a file (/privacy) or an anchor within the page (#why-late) is left to the browser.
 document.addEventListener('click', (ev) => {
   if (ev.defaultPrevented || ev.button || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
   const a = /** @type {HTMLAnchorElement | null} */ (/** @type {Element} */ (ev.target).closest?.('a[href]'));
