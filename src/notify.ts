@@ -2,6 +2,7 @@
 // channel's incoming webhook. Each schedule picks its channels and, for each,
 // which of started / succeeded / failed it posts.
 
+import { MAX_NAME } from '../public/shared/rules.js';
 import type { Env } from './env.ts';
 import { detailLine, parseJson } from './scheduleLabels.ts';
 import { HttpError, unseal } from './util.ts';
@@ -59,7 +60,7 @@ export function urlHint(kind: DestinationKind, url: string): string {
 export function validName(v: unknown): string {
   if (typeof v !== 'string' || !v.trim()) throw new HttpError(400, 'Give the destination a name');
   const name = v.trim().replace(/\s+/g, ' ');
-  if (name.length > 80) throw new HttpError(400, 'Keep the name under 80 characters');
+  if (name.length > MAX_NAME) throw new HttpError(400, `Keep the name to ${MAX_NAME} characters`);
   return name;
 }
 

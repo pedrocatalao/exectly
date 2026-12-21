@@ -1,4 +1,4 @@
-import { handleApi } from './api.ts';
+import { handleApi } from './api/index.ts';
 import { callback, login, logout } from './auth.ts';
 import { runChains } from './clock.ts';
 import { armClock, runTick } from './dispatcher.ts';

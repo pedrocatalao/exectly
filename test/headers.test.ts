@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { SECURITY_HEADERS, withSecurityHeaders } from '../src/headers.ts';
 
 test('static files get the same security headers as the Worker', () => {
-  const file = readFileSync(new URL('../public/_headers', import.meta.url), 'utf8');
+  const file = readFileSync(`${import.meta.dirname}/../public/_headers`, 'utf8');
   const lines = file.split('\n').filter((l) => /^\s+\S/.test(l));
   const fromFile = Object.fromEntries(lines.map((l) => l.trim().split(/:\s(.*)/s).slice(0, 2)));
   assert.deepEqual(fromFile, SECURITY_HEADERS);

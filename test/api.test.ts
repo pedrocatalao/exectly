@@ -1,0 +1,126 @@
+// The API and who may do what: a person sees and changes only what GitHub lets them reach, and the
+// answer GitHub gave is kept on the session for a few minutes.
+
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { NOW, type World, account, schedule, signedIn, userCanSee, world } from './support/harness.ts';
+
+/** Signed in as pat, who can read acme/site (10) and push to acme/app (11); acme/secret (12) is hidden. */
+async function setup(t: { after(fn: () => void): void }): Promise<World & { cookie: string }> {
+  const w = world();
+  t.after(w.done);
+  account(w);
+  userCanSee(w, [
+    { id: 10, name: 'site' },
+    { id: 11, name: 'app', push: true },
+    { id: 12, name: 'secret', pull: false },
+  ]);
+  return Object.assign(w, { cookie: await signedIn(w) });
+}
+
+/** acme/app's workflows on GitHub: deploy.yml, which can be dispatched with an optional input. */
+function appWorkflows(w: World) {
+  const yaml = 'on:\n  workflow_dispatch:\n    inputs:\n      env:\n        default: staging\njobs:\n  go:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n';
+  w.github
+    .on('GET /repos/acme/app/contents/.github/workflows', [{ type: 'file', name: 'deploy.yml', path: '.github/workflows/deploy.yml', sha: 'abc' }])
+    .on('GET /repos/acme/app/actions/workflows', { total_count: 1, workflows: [{ id: 55, name: 'Deploy', path: '.github/workflows/deploy.yml', state: 'active', html_url: '' }] })
+    .on('GET /repos/acme/app/git/blobs/abc', { content: Buffer.from(yaml).toString('base64'), encoding: 'base64' })
+    .on('GET /repos/acme/app/actions/workflows/55/runs', { total_count: 0, workflow_runs: [] });
+}
+
+test('the repos are the ones GitHub lists for the person, with whether they can push', async (t) => {
+  const w = await setup(t);
+  const res = await w.request('/api/repos', { cookie: w.cookie });
+  const { repos } = (await res.json()) as { repos: { id: number; can_write: boolean }[] };
+  assert.deepEqual(repos.map((r) => [r.id, r.can_write]), [
+    [10, false],
+    [11, true],
+  ]);
+});
+
+test('what GitHub said is reused for a few minutes, and asked again on ?refresh', async (t) => {
+  const w = await setup(t);
+  await w.request('/api/repos', { cookie: w.cookie });
+  await w.request('/api/repos', { cookie: w.cookie });
+  assert.equal(w.github.made('GET /user/installations').filter((s) => s.endsWith('/installations')).length, 1);
+  await w.request('/api/repos?refresh', { cookie: w.cookie });
+  assert.equal(w.github.made('GET /user/installations').filter((s) => s.endsWith('/installations')).length, 2);
+});
+
+test('a change from another site is refused, even with the session cookie', async (t) => {
+  const w = await setup(t);
+  const id = schedule(w, { repo_id: 11, repo: 'app' });
+  for (const origin of ['https://evil.test', 'null']) {
+    const res = await w.request(`/api/schedules/${id}`, { method: 'DELETE', cookie: w.cookie, headers: { origin } });
+    assert.equal(res.status, 403);
+  }
+  assert.equal(w.db.rows(`SELECT * FROM schedules`).length, 1);
+});
+
+test('schedules in repos the person can’t see are neither listed nor reachable', async (t) => {
+  const w = await setup(t);
+  const seen = schedule(w);
+  const hidden = schedule(w, { repo_id: 12, repo: 'secret' });
+  const elsewhere = schedule(w, { repo_id: 99, repo: 'other' });
+
+  const res = await w.request('/api/schedules', { cookie: w.cookie });
+  const { schedules } = (await res.json()) as { schedules: { id: number }[] };
+  assert.deepEqual(schedules.map((s) => s.id), [seen]);
+  for (const id of [hidden, elsewhere]) {
+    assert.equal((await w.request(`/api/schedules/${id}`, { cookie: w.cookie })).status, 404);
+    assert.equal((await w.request(`/api/schedules/${id}`, { method: 'DELETE', cookie: w.cookie })).status, 404);
+  }
+  assert.equal(w.db.rows(`SELECT * FROM schedules`).length, 3);
+});
+
+test('changing a schedule needs push access to its repo', async (t) => {
+  const w = await setup(t);
+  const readOnly = schedule(w);
+  const writable = schedule(w, { repo_id: 11, repo: 'app' });
+
+  assert.equal((await w.request(`/api/schedules/${readOnly}`, { method: 'DELETE', cookie: w.cookie })).status, 403);
+  assert.equal((await w.request(`/api/schedules/${readOnly}`, { method: 'PATCH', cookie: w.cookie, json: { enabled: false } })).status, 403);
+  assert.equal((await w.request(`/api/schedules/${readOnly}/run`, { method: 'POST', cookie: w.cookie })).status, 403);
+  assert.equal((await w.request(`/api/schedules/${writable}`, { method: 'DELETE', cookie: w.cookie })).status, 200);
+  assert.deepEqual(w.db.rows(`SELECT id FROM schedules`), [{ id: readOnly }]);
+  assert.deepEqual(w.github.made('/dispatches'), []);
+});
+
+test('a new schedule is checked against the workflow on GitHub, saved, and put on the clock', async (t) => {
+  const w = await setup(t);
+  appWorkflows(w);
+  const base = { repo_id: 11, workflow_id: 55, cron: '30 6 * * 1-5', timezone: 'Europe/Lisbon' };
+
+  assert.equal((await w.request('/api/schedules', { cookie: w.cookie, json: { ...base, repo_id: 10 } })).status, 403);
+  assert.equal((await w.request('/api/schedules', { cookie: w.cookie, json: { ...base, repo_id: 12 } })).status, 404);
+  assert.equal((await w.request('/api/schedules', { cookie: w.cookie, json: { ...base, workflow_id: 56 } })).status, 400);
+  assert.equal((await w.request('/api/schedules', { cookie: w.cookie, json: { ...base, cron: 'every day' } })).status, 400);
+  assert.equal(w.db.rows(`SELECT * FROM schedules`).length, 0);
+
+  const res = await w.request('/api/schedules', { cookie: w.cookie, json: { ...base, inputs: { env: 'prod' }, tags: ['nightly'] } });
+  assert.equal(res.status, 201);
+  const [s] = w.db.rows<{ workflow_path: string; ref: string; inputs_json: string; tags_json: string; next_run_at: number; created_by: number }>(`SELECT * FROM schedules`);
+  assert.equal(s.workflow_path, '.github/workflows/deploy.yml');
+  assert.equal(s.ref, 'main');
+  assert.deepEqual(JSON.parse(s.inputs_json), { env: 'prod' });
+  assert.deepEqual(JSON.parse(s.tags_json), ['nightly']);
+  assert.equal(s.created_by, 1);
+  assert.ok(s.next_run_at > NOW);
+  assert.deepEqual(w.alarms, [s.next_run_at]);
+});
+
+test('Run now dispatches as the person, with their own token', async (t) => {
+  const w = await setup(t);
+  const id = schedule(w, { repo_id: 11, repo: 'app', next_run_at: NOW + 3_600_000 });
+  w.github.on('POST /repos/acme/app/actions/workflows/55/dispatches', (c) => {
+    assert.equal(c.headers.get('authorization'), 'Bearer user-token');
+    return { workflow_run_id: 8001, html_url: 'https://github.com/acme/app/actions/runs/8001' };
+  });
+
+  const res = await w.request(`/api/schedules/${id}/run`, { method: 'POST', cookie: w.cookie });
+
+  assert.equal(res.status, 200);
+  assert.deepEqual(w.db.rows(`SELECT kind, workflow_run_id FROM runs`), [{ kind: 'manual', workflow_run_id: 8001 }]);
+  // Its schedule stays as it was.
+  assert.deepEqual(w.db.rows(`SELECT next_run_at FROM schedules`), [{ next_run_at: NOW + 3_600_000 }]);
+});

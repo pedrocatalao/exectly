@@ -8,11 +8,12 @@
 // success and one for failure, or a single one for either way, so a run always
 // follows one path.
 
+import { MAX_CHAIN_STEPS, runsAfter } from '../public/shared/rules.js';
+
+export { runsAfter };
+
 export type When = 'success' | 'failure' | 'always';
 export const WHENS: When[] = ['success', 'failure', 'always'];
-
-/** At most this many steps, all branches together. */
-export const MAX_STEPS = 10;
 
 export interface Step {
   repo_id: number;
@@ -41,12 +42,6 @@ export interface StepResult {
 export type RunStatus = 'succeeded' | 'failed' | 'cancelled';
 
 export type NextAction = { kind: 'wait' } | { kind: 'dispatch'; step: number } | { kind: 'finish'; status: RunStatus };
-
-/** Whether a step set to run `when` follows a step that ended with `conclusion`. */
-export function runsAfter(when: When, conclusion: string | null): boolean {
-  const ok = conclusion === 'success';
-  return when === 'always' || (when === 'success' ? ok : !ok);
-}
 
 /** The step that runs after step `i` ended with `conclusion`, or -1 for none. */
 export function nextStep(steps: Pick<Step, 'parent' | 'when'>[], i: number, conclusion: string | null): number {
@@ -85,7 +80,7 @@ export function nextAction(steps: Step[], results: (StepResult | undefined)[]): 
  */
 export function treeProblem(steps: Pick<Step, 'parent' | 'when'>[]): string | null {
   if (!steps.length) return 'Add at least one step';
-  if (steps.length > MAX_STEPS) return `A chain can have at most ${MAX_STEPS} steps`;
+  if (steps.length > MAX_CHAIN_STEPS) return `A chain can have at most ${MAX_CHAIN_STEPS} steps`;
   if (steps[0].parent !== null) return 'The first step is the trigger and follows nothing';
   for (let i = 1; i < steps.length; i++) {
     const p = steps[i].parent;

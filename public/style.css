@@ -105,7 +105,6 @@ h2 { font-size: 1.1rem; margin: 2.25rem 0 0.75rem; letter-spacing: -0.01em; }
 .btn.danger { color: var(--bad); }
 .btn.ghost { background: transparent; }
 .btn.small { padding: 0.25rem 0.6rem; font-size: 0.85rem; }
-.btn.big { padding: 0.75rem 1.4rem; font-size: 1.05rem; }
 
 input[type='text'], input[type='number'], input[type='search'], input:not([type]), select {
   width: 100%; font: inherit; color: var(--text); background: var(--surface);
@@ -341,15 +340,9 @@ html:not(.signed-in) #app > .boot { display: none; }
 /* ---- workflows & runs overview ---- */
 .small { font-size: 0.85rem; }
 .banner.info { background: var(--info-soft); color: var(--info); }
-.repo-list { display: flex; flex-direction: column; gap: 1rem; }
-.repo-card { background: var(--glass); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); overflow: hidden; }
-.repo-head { display: flex; align-items: center; gap: 0.5rem; padding: 0.7rem 0.9rem; border-bottom: 1px solid var(--border); }
-.repo-head a.name { font-weight: 650; color: var(--text); }
-.repo-card .loading, .repo-card .banner { margin: 0.9rem; }
 .table-wrap.flat { border: 0; border-radius: 0; box-shadow: none; }
 .table-wrap.flat tr:last-child td { border-bottom: 0; }
 .chips.tight { margin: 0; gap: 0.25rem; }
-.tag { display: inline-block; padding: 0.05rem 0.45rem; border-radius: 5px; font-size: 0.78rem; background: var(--surface-2); border: 1px solid var(--border); color: var(--muted); white-space: nowrap; }
 /* Icon buttons: square, with the full wording in the tooltip. */
 .btn.icon-btn { width: 2rem; height: 2rem; padding: 0; justify-content: center; border-radius: 7px; color: color-mix(in srgb, var(--text) 65%, var(--muted)); background: var(--surface-2); }
 .btn.icon-btn:hover:not(:disabled) { color: var(--text); background: color-mix(in srgb, var(--text) 6%, var(--surface-2)); }
@@ -383,7 +376,6 @@ input[type='checkbox'].row-switch:checked::before { transform: translateX(8px); 
 .chip.on { background: var(--accent-soft); border-color: var(--accent); }
 a.chip { text-decoration: none; }
 .chip .count { font-size: 0.75rem; opacity: 0.8; margin-left: 0.35rem; }
-.chip-sep { width: 1px; align-self: stretch; background: var(--border); margin: 0 0.2rem; }
 
 /* ---- run dialog ---- */
 .dialog { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: var(--text); padding: 1.25rem; width: min(520px, calc(100vw - 2rem)); box-shadow: 0 10px 40px rgb(0 0 0 / 0.25); }
@@ -409,7 +401,6 @@ fieldset.modes legend { font-weight: 600; margin-bottom: 0.35rem; }
 .banner.perm .btn { flex: none; }
 .dialog h2 { margin: 0 0 0.25rem; }
 
-.exectly-tag { color: var(--brand); font-weight: 650; white-space: nowrap; }
 .bad-text { color: var(--bad); }
 
 /* ---- workflows ---- */
@@ -429,7 +420,6 @@ td a.name + .pill { margin-left: 0.4rem; vertical-align: 0.1em; }
 /* A chain's runs: a softer blue cousin of Exectly's green, told apart at a glance. */
 .tag.chain { border-color: transparent; background: linear-gradient(135deg, #67e8f9, #93c5fd); color: #0c4a6e; }
 .contents { display: contents; }
-.section-title { display: flex; align-items: center; gap: 0.75rem; }
 .progress { display: inline-flex; align-items: center; gap: 0.45rem; color: var(--muted); font-size: 0.8rem; font-variant-numeric: tabular-nums; white-space: nowrap; opacity: 0; transition: opacity 0.3s ease; }
 .progress.on { opacity: 1; }
 .progress .bar { width: 3.5rem; height: 4px; border-radius: 999px; background: var(--surface-2); overflow: hidden; }
@@ -916,7 +906,6 @@ a.flow-job { text-decoration: none; }
 .seg button:disabled { opacity: 0.35; cursor: default; }
 
 /* the form: steps, each with its workflow picker */
-.chain-steps-edit { display: grid; gap: 0.6rem; margin-bottom: 0.5rem; }
 .chain-step { border: 1px solid var(--border); border-radius: 10px; padding: 0.6rem 0.75rem; background: var(--surface); }
 .chain-step-head { display: flex; align-items: center; flex-wrap: wrap; gap: 0.4rem 0.75rem; margin-bottom: 0.5rem; min-height: 1.9rem; } /* as tall as a step's condition and Remove, so the trigger's fields sit at the same height */
 .step-no { font-weight: 650; }

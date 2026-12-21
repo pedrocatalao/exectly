@@ -1,0 +1,8 @@
+{
+  // The tests run in Node, so they get Node's types on top of the Worker's.
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "types": ["@cloudflare/workers-types", "node"]
+  },
+  "include": ["."]
+}

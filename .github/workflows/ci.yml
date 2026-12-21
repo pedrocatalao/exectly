@@ -1,0 +1,28 @@
+# On every push and pull request: the page's scripts parse, the Worker and the tests type-check, the
+# tests pass, and the Worker bundles as a deploy would.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci
+      - name: Page scripts parse
+        run: for f in public/*.js public/js/*.js public/shared/*.js; do node --check "$f"; done
+      - run: npm run typecheck
+      - run: npm test
+      - name: Worker bundles
+        run: npx wrangler deploy --dry-run --outdir dist

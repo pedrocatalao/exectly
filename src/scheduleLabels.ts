@@ -2,11 +2,10 @@
 // set to something other than the workflow's defaults. Shown on each schedule's
 // line in the list and in its notifications.
 
+import { MAX_TAGS, MAX_TAG_LENGTH } from '../public/shared/rules.js';
 import { HttpError } from './util.ts';
 import type { WorkflowInput } from './workflows.ts';
 
-export const MAX_TAGS = 5;
-export const MAX_TAG_LENGTH = 24;
 const TAG = /^[\p{L}\p{N}][\p{L}\p{N} ._:/+#@-]*$/u;
 
 /** A schedule's tags from the request body: trimmed, deduplicated ignoring case, in the order given. */
