@@ -21,7 +21,7 @@ export function shell({ status, search } = {}, ...content) {
     h(
       'header',
       { class: `top${search ? ' with-search' : ''}` },
-      h('a', { class: 'brand', href: '#/' }, logo(), h('span', { class: 'brand-name' }, 'Exectly.at')),
+      h('a', { class: 'brand', href: '/' }, logo(), h('span', { class: 'brand-name' }, 'Exectly.at')),
       search || h('div', { class: 'spacer' }),
       h(
         'div',
@@ -57,7 +57,7 @@ export function onboarding() {
     h('h1', {}, 'Install Exectly.at on GitHub'),
     h('p', { class: 'muted' }, 'Pick your account or an organization, and the repositories whose workflows you want to schedule.'),
     h('a', { class: 'btn primary', href: state.me.install_url, target: '_blank', rel: 'noopener' }, 'Install the App'),
-    h('p', { class: 'hint' }, 'Back here afterwards? ', h('a', { href: '#/', onclick: refreshAccess }, 'Reload your accounts'), '.'),
+    h('p', { class: 'hint' }, 'Back here afterwards? ', h('a', { href: '/', onclick: refreshAccess }, 'Reload your accounts'), '.'),
   );
 }
 

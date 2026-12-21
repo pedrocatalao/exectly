@@ -80,7 +80,7 @@ test('a callback whose state doesn’t match the cookie signs no one in', async 
   ]) {
     const res = await w.request(`/auth/callback?${query}`, { cookie });
     assert.equal(res.status, 303);
-    assert.match(res.headers.get('location')!, /^\/#\/\?error=/);
+    assert.match(res.headers.get('location')!, /^\/\?error=/);
     assert.equal(cookies(res).ex_session, undefined);
   }
   assert.deepEqual(w.github.made('oauth/access_token'), []);

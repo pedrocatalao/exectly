@@ -3,7 +3,7 @@
 import { tag } from './activity.js';
 import { api, h, state, toast } from './core.js';
 import { absTime, delay, lateBy, lateShort, median, shortDate, when } from './format.js';
-import { homeHref } from './router.js';
+import { homeHref, navigate } from './router.js';
 
 export function tile(k, v, s, tagEl) {
   // A tagged card says whose figures these are (Exectly's or GitHub's) on the right of its title.
@@ -201,7 +201,7 @@ export function figures(ctx) {
           type: 'button',
           title: ctx.sel.repo ? 'Show what’s running in this repo' : ctx.sel.org ? `Show what’s running in ${ctx.sel.org}` : 'Show what’s running, in every repo',
           onclick: () => {
-            location.hash = homeHref(ctx.norm({ ...ctx.sel, wf: null, status: 'running' }));
+            navigate(homeHref(ctx.norm({ ...ctx.sel, wf: null, status: 'running' })));
           },
         },
         h('i', { 'aria-hidden': 'true' }),

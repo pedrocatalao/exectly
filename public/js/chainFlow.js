@@ -221,7 +221,7 @@ export function chainFlowPanel(ctx) {
           { class: 'run-dots flow-runs', 'aria-label': 'Pick a run' },
           runs.slice(0, 8).reverse().map((r) => h('button', { type: 'button', class: `run-dot ${chainRunState(r)[0]}${r === run ? ' picked' : ''}`, title: `${chainRunState(r)[1]} · ${rel(r.started_at)}`, 'aria-label': `Show the run from ${rel(r.started_at)}`, onclick: () => pick(r) })),
         ),
-      h('a', { class: 'flow-gh', href: `#/chain/${a.id}` }, 'Details'),
+      h('a', { class: 'flow-gh', href: `/chain/${a.id}` }, 'Details'),
     ].filter(Boolean));
     const keepX = body.scrollLeft;
     body.replaceChildren(chainFlow(run ? run.steps : a.steps, run?.status || null));

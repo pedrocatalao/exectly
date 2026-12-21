@@ -123,7 +123,7 @@ export async function announceRefused(env: Env, entries: { schedule: ScheduleRow
         workflow: s.workflow_name,
         repo: `${s.owner}/${s.repo}`,
         ref: s.ref,
-        url: `${env.APP_URL}/#/s/${s.id}`,
+        url: `${env.APP_URL}/s/${s.id}`,
         error: `GitHub refused the dispatch${result.status ? ` (${result.status})` : ''}: ${result.error}`,
       },
     }));

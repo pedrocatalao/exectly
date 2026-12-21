@@ -75,8 +75,8 @@ test('formats the message for each service', () => {
   assert.ok(formatNotice('gchat', run).startsWith('❌ *Nightly ‹backup› & co* failed'));
   const started = formatNotice('slack', { ...run, event: 'started', seconds: null });
   assert.ok(started.startsWith('▶️ *Nightly') && !started.includes('ran '));
-  const refused = formatNotice('slack', { ...run, number: null, seconds: null, url: 'https://exectly.at/#/s/7', error: 'GitHub refused the dispatch (422): No ref' });
-  assert.equal(refused, '❌ *Nightly &lt;backup&gt; &amp; co* failed: GitHub refused the dispatch (422): No ref\nacme-labs/site · main · <https://exectly.at/#/s/7|Open in Exectly>');
+  const refused = formatNotice('slack', { ...run, number: null, seconds: null, url: 'https://exectly.at/s/7', error: 'GitHub refused the dispatch (422): No ref' });
+  assert.equal(refused, '❌ *Nightly &lt;backup&gt; &amp; co* failed: GitHub refused the dispatch (422): No ref\nacme-labs/site · main · <https://exectly.at/s/7|Open in Exectly>');
   assert.equal(duration(3725), '1h 2m');
   assert.equal(duration(9), '9s');
 });

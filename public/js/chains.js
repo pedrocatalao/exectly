@@ -8,7 +8,7 @@ import { ask } from './dialogs.js';
 import { spanOf } from './flow.js';
 import { absTime, when } from './format.js';
 import { modalState } from './modals.js';
-import { homeHref } from './router.js';
+import { homeHref, navigate } from './router.js';
 import { loadRepos } from './scheduleForm.js';
 import { scheduleChanged } from './schedules.js';
 import { tile } from './stats.js';
@@ -74,7 +74,7 @@ export function chainTrigger(a) {
 const canRunNow = (a) => a.can_write && a.steps[0]?.dispatchable !== false;
 
 export function chainGear(a) {
-  return h('a', { class: 'row-icon', href: `#/chain/${a.id}`, 'aria-label': 'Chain details', title: 'This chain: its runs, and Run now, Edit, Pause and Delete' }, icon('gear', 'glyph'));
+  return h('a', { class: 'row-icon', href: `/chain/${a.id}`, 'aria-label': 'Chain details', title: 'This chain: its runs, and Run now, Edit, Pause and Delete' }, icon('gear', 'glyph'));
 }
 
 /** A chain on its trigger's row, like a schedule there: its name (what follows, on hover) and how it
@@ -102,7 +102,7 @@ export function chainNote(chainList) {
   return h(
     'span',
     { class: 'sub chain-note' },
-    chainList.map(({ a, i }, k) => [k ? ', ' : '', i === 0 ? 'Starts ' : `Step ${i + 1} of `, h('a', { href: `#/chain/${a.id}`, title: `${a.name}: ${a.steps_line}` }, a.name)]),
+    chainList.map(({ a, i }, k) => [k ? ', ' : '', i === 0 ? 'Starts ' : `Step ${i + 1} of `, h('a', { href: `/chain/${a.id}`, title: `${a.name}: ${a.steps_line}` }, a.name)]),
   );
 }
 
@@ -222,7 +222,7 @@ function chainView(a, dialog, runsBox) {
               if (repo) expectRun(repo);
             }
           }, '', `Exectly starts ${trig?.workflow_name}, and the rest follows`),
-        h('a', { class: 'btn', href: `#/chain/${a.id}/edit` }, 'Edit'),
+        h('a', { class: 'btn', href: `/chain/${a.id}/edit` }, 'Edit'),
         act(a.enabled ? 'Pause' : 'Resume', async () => {
           await api(`/chains/${a.id}`, { method: 'PATCH', body: { enabled: !a.enabled } });
           toast(a.enabled ? 'Paused' : 'Resumed');
@@ -278,5 +278,5 @@ export async function fillEditChainModal(dialog, id) {
   if (!dialog.isConnected) return;
   if (!chain.can_write) return body.replaceChildren(h('div', { class: 'banner warn' }, 'You need write access to every repository it runs in to edit it.'));
   dialog.classList.add('chain-modal');
-  body.replaceChildren(chainForm({ chain, onCancel: () => (location.hash = `#/chain/${id}`) }));
+  body.replaceChildren(chainForm({ chain, onCancel: () => navigate(`/chain/${id}`) }));
 }

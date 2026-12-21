@@ -68,7 +68,7 @@ export function ghRunPill(r, chainId = null) {
   const p = pill(PILL_TONE[tone], word);
   const a =
     chainId && r.status !== 'completed'
-      ? h('a', { href: `#/chain/${chainId}`, title: 'Open its chain, to follow or cancel the run' })
+      ? h('a', { href: `/chain/${chainId}`, title: 'Open its chain, to follow or cancel the run' })
       : h('a', { href: r.html_url, target: '_blank', rel: 'noopener', title: `${r.title} · #${r.number}` });
   a.append(p);
   return a;

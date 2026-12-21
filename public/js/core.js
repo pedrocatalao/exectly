@@ -2,11 +2,11 @@
 
 import { renderSignedOut } from './layout.js';
 
-// Exectly UI: plain DOM, no build step. One page, with what's selected in the hash:
-//   #/?org=<login>&repo=<id>&wf=<id>&show=scheduled&status=failed
-// and two pages that open in a modal over it:
-//   #/s/<id>      one schedule          #/new?repo=<id>&workflow=<id>   a new schedule
-// Older links (#/workflows, #/a/<login>) still lead to the same page.
+// Exectly UI: plain DOM, no build step. One page, with what's selected in the query:
+//   /?org=<login>&repo=<id>&wf=<id>&show=scheduled&status=failed
+// and pages that open in a modal over it:
+//   /s/<id>       one schedule          /new?repo=<id>&workflow=<id>   a new schedule
+//   /chain/<id>   one chain (/edit)     /chain/new, /notify
 
 export const app = document.getElementById('app');
 // The signed-out page, taken now: the app replaces it, and signing out brings it back.

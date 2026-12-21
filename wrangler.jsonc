@@ -8,8 +8,15 @@
 	"assets": {
 		"directory": "./public",
 		"binding": "ASSETS",
+		// A path that's no file gets the page, which routes on it (public/js/router.js).
+		"not_found_handling": "single-page-application",
 		"run_worker_first": [
+			// The page's own paths (public/js/router.js) too, so www.exectly.at moves to exectly.at for them.
 			"/",
+			"/s/*",
+			"/new",
+			"/chain/*",
+			"/notify",
 			"/api/*",
 			"/auth/*",
 			"/webhooks/*"

@@ -1,12 +1,14 @@
 // The form for a new chain or a changed one.
 
-import { MAX_CHAIN_STEPS, MAX_NAME } from '../shared/rules.js';
 import { chainFlow } from './chainFlow.js';
 import { WHEN_WORDS } from './chains.js';
 import { api, h, icon, infoTip, state, toast } from './core.js';
 import { fetchActions } from './data.js';
+import { navigate } from './router.js';
 import { collectInputs, inputField, tagsField } from './scheduleForm.js';
 import { branchPicker, scheduleChanged } from './schedules.js';
+
+import { MAX_CHAIN_STEPS, MAX_NAME } from '../shared/rules.js';
 
 /** Every workflow of a repo, as the workflows list has them (read once if the list hasn't yet). */
 async function repoWorkflowsFor(repo) {
@@ -389,12 +391,12 @@ export function chainForm({ chain, account, prefill = {}, onCancel } = {}) {
             await api(`/chains/${chain.id}`, { method: 'PATCH', body });
             toast('Saved');
             scheduleChanged();
-            location.hash = `#/chain/${chain.id}`;
+            navigate(`/chain/${chain.id}`);
           } else {
             const { chain: created } = await api('/chains', { method: 'POST', body: { ...body, account_id: accountId, enabled: enabledBox.checked } });
             toast('Chain created');
             scheduleChanged();
-            location.hash = `#/chain/${created.id}`;
+            navigate(`/chain/${created.id}`);
           }
         } catch (e) {
           errorBox.textContent = e.message;

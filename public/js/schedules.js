@@ -167,7 +167,7 @@ function runsTable(runs, withWorkflow, ghRuns = []) {
         {},
         h('td', {}, runPill(r), r.error && h('span', { class: 'sub' }, r.error)),
         withWorkflow &&
-          h('td', {}, h('a', { class: 'name', href: `#/s/${r.schedule_id}` }, r.workflow_name), h('span', { class: 'sub' }, `${r.owner}/${r.repo}`)),
+          h('td', {}, h('a', { class: 'name', href: `/s/${r.schedule_id}` }, r.workflow_name), h('span', { class: 'sub' }, `${r.owner}/${r.repo}`)),
         h('td', { class: 'num' }, when(r.scheduled_for)),
         h('td', { class: 'num' }, r.kind === 'schedule' ? delayText(r.dispatched_at - r.scheduled_for) : '—'),
         h('td', {}, r.kind === 'manual' ? tag('Run now') : tag('Exectly', 'exectly')),
@@ -225,7 +225,7 @@ export function scheduleCell(w, sched, canRun, removeCron, tagLink = null) {
         'div',
         {},
         icon('schedule', 'bullet'),
-        h('a', { class: 'sched-link', href: `#/s/${sched.id}`, title: `${sched.description} · ${sched.cron} · ${sched.timezone}` }, sched.description),
+        h('a', { class: 'sched-link', href: `/s/${sched.id}`, title: `${sched.description} · ${sched.cron} · ${sched.timezone}` }, sched.description),
         h('span', { class: 'sub' }, sched.enabled ? ['next ', when(sched.next_run_at, sched.timezone)] : sched.paused_reason || 'paused'),
         scheduleLabel(sched, tagLink),
         w?.crons.length > 0 &&
@@ -321,7 +321,7 @@ export function branchHint(refInput, target) {
 
 /** Ask for ref and inputs, then dispatch the workflow once. */
 export function newScheduleHref(repo, w, ghCron) {
-  return `#/new?repo=${repo.id}&workflow=${w.id}` + (ghCron ? `&cron=${encodeURIComponent(ghCron.cron)}&tz=${encodeURIComponent(ghCron.timezone)}` : '');
+  return `/new?repo=${repo.id}&workflow=${w.id}` + (ghCron ? `&cron=${encodeURIComponent(ghCron.cron)}&tz=${encodeURIComponent(ghCron.timezone)}` : '');
 }
 
 /** A workflow's own crons as written, each with the time zone GitHub runs it in: "10 6 * * 1-5 (Europe/Amsterdam)". */

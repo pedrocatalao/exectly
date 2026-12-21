@@ -5,7 +5,7 @@ import { chainCell, chainGear, chainNote, deleteChain } from './chains.js';
 import { h, icon, pill, state } from './core.js';
 import { eventLabel, when } from './format.js';
 import { noReposCard, workflowsHref } from './layout.js';
-import { homeHref } from './router.js';
+import { homeHref, navigate } from './router.js';
 import { deleteSchedule, enabledSwitch, inputPairs, newScheduleHref, sameTag, scheduleCell } from './schedules.js';
 import { lastRuns, runDots, runPill } from './status.js';
 import { openEditDialog, openRunDialog, withDispatch } from './workflowFiles.js';
@@ -23,7 +23,7 @@ export function buildWorkflowsPane(page) {
     ['scheduled', 'Scheduled', scheduledCount],
     ['chained', 'Chained', chainCount],
   ].map(([k, label, extra]) =>
-    h('a', { class: 'chip', href: '#/', 'data-show': k, onclick: (ev) => {
+    h('a', { class: 'chip', href: '/', 'data-show': k, onclick: (ev) => {
       if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.button) return;
       ev.preventDefault();
       setShow(k);
@@ -62,7 +62,7 @@ export function buildWorkflowsPane(page) {
       },
     }, t);
   // The tag picked, next to All and Scheduled, with how many schedules have it; a click clears it.
-  const tagChip = h('a', { class: 'chip on tag-filter', href: '#/', onclick: (ev) => {
+  const tagChip = h('a', { class: 'chip on tag-filter', href: '/', onclick: (ev) => {
     if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.button) return;
     ev.preventDefault();
     setTag('');
@@ -276,7 +276,7 @@ function trashButton(x, kind) {
 }
 
 function gearLink(s) {
-  return h('a', { class: 'row-icon', href: `#/s/${s.id}`, 'aria-label': 'Schedule settings', title: 'This schedule: settings, runs and delays' }, icon('gear', 'glyph'));
+  return h('a', { class: 'row-icon', href: `/s/${s.id}`, 'aria-label': 'Schedule settings', title: 'This schedule: settings, runs and delays' }, icon('gear', 'glyph'));
 }
 
 function workflowItem(repo, w, scheds, showRepo, runs = [], tagLink = null, chainList = []) {
@@ -303,7 +303,7 @@ function workflowItem(repo, w, scheds, showRepo, runs = [], tagLink = null, chai
       onclick: (ev) => {
         if (w.dispatchable) return;
         ev.preventDefault();
-        withDispatch(repo, w, 'Schedule', () => (location.hash = newScheduleHref(repo, w, move ? ghCron : null)));
+        withDispatch(repo, w, 'Schedule', () => navigate(newScheduleHref(repo, w, move ? ghCron : null)));
       },
       title: move ? `Move GitHub’s cron to Exectly: schedule it here, prefilled with ${ghCron.cron} (${ghCron.timezone})` : scheds.length ? 'Add another schedule for this workflow, say with other inputs' : 'Schedule it',
     }, icon(move ? 'move' : scheds.length ? 'schedule-add' : 'schedule', 'glyph'));
@@ -314,7 +314,7 @@ function workflowItem(repo, w, scheds, showRepo, runs = [], tagLink = null, chai
     w.state === 'active' &&
     h('a', {
       class: 'row-icon',
-      href: `#/chain/new?repo=${repo.id}&workflow=${w.id}`,
+      href: `/chain/new?repo=${repo.id}&workflow=${w.id}`,
       'aria-label': starts.length ? 'Add another chain' : 'Chain it',
       title: starts.length ? 'Another chain that starts when this workflow finishes' : 'Chain it: run other workflows when this one finishes',
     }, icon(starts.length ? 'chain-add' : 'chain', 'glyph'));

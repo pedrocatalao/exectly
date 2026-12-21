@@ -165,4 +165,4 @@ new MutationObserver((records) => {
 }).observe(document.documentElement, { childList: true, subtree: true });
 
 // A page change while a list is open: close it.
-window.addEventListener('hashchange', () => closeDropdown());
+window.addEventListener('exectly:route', () => closeDropdown());

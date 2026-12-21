@@ -62,7 +62,7 @@ export function tag(name, kind) {
 
 function triggerCell(r, ours, step = null) {
   // A step of a chain: which one, and which step.
-  if (step) return trigger(tag('Chain', 'chain'), h('a', { href: `#/chain/${step.chain_id}`, title: 'Open the chain' }, `${step.chain_name} · ${step.step === 0 ? 'trigger' : `step ${step.step + 1}`}`));
+  if (step) return trigger(tag('Chain', 'chain'), h('a', { href: `/chain/${step.chain_id}`, title: 'Open the chain' }, `${step.chain_name} · ${step.step === 0 ? 'trigger' : `step ${step.step + 1}`}`));
   if (ours?.kind === 'schedule') return trigger(tag('Exectly', 'exectly'), lateness(ours.dispatched_at - ours.scheduled_for, true));
   if (ours) return trigger(tag('Run now'), actorLabel(r.actor));
   // Schedules dispatch as the App's bot (Run now uses the person's own login), so a
@@ -88,7 +88,7 @@ export function activityRow({ repo, run: r, ours, refused, step }) {
     ? h(
         'tr',
         { 'data-key': `refused-${refused.id}` },
-        h('td', {}, h('div', { class: 'name-line' }, h('a', { class: 'name', href: `#/s/${refused.schedule_id}` }, refused.workflow_name), pill('bad', 'dispatch failed', refused.error)), h('span', { class: 'sub' }, `${repo.full_name} · ${refused.error}`)),
+        h('td', {}, h('div', { class: 'name-line' }, h('a', { class: 'name', href: `/s/${refused.schedule_id}` }, refused.workflow_name), pill('bad', 'dispatch failed', refused.error)), h('span', { class: 'sub' }, `${repo.full_name} · ${refused.error}`)),
         h('td', {}, trigger(refused.kind === 'manual' ? tag('Run now') : tag('Exectly', 'exectly'), h('span', { class: 'bad-text' }, 'not started'))),
         h('td', { class: 'num' }, when(refused.dispatched_at)),
       )

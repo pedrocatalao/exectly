@@ -1,11 +1,13 @@
 // The form for a new schedule or a changed one.
 
-import { MAX_TAG_LENGTH, MAX_TAGS } from '../shared/rules.js';
 import { api, h, state, toast } from './core.js';
 import { absTime, localZone, timeZones } from './format.js';
 import { notifyPicker } from './notify.js';
+import { navigate } from './router.js';
 import { branchHint, branchPicker, sameTag, scheduleChanged } from './schedules.js';
 import { openEditDialog } from './workflowFiles.js';
+
+import { MAX_TAG_LENGTH, MAX_TAGS } from '../shared/rules.js';
 
 export async function loadRepos() {
   if (!state.repos) state.repos = (await api('/repos')).repos;
@@ -170,7 +172,7 @@ export function scheduleForm({ schedule, account, prefill = {}, fixed = false, o
             });
             toast('Schedule created');
             scheduleChanged();
-            location.hash = `#/s/${created.id}`;
+            navigate(`/s/${created.id}`);
             if (removeCronBox?.checked) {
               const repo = state.repos.find((r) => r.id === created.repo_id);
               const wf = currentWorkflow();

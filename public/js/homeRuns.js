@@ -17,7 +17,7 @@ export function buildRunsPane(page) {
   } = page;
   const runTitle = h('div', { class: 'pane-title' });
   const statusChips = RUN_FILTERS.map(([k, label]) =>
-    h('a', { class: 'chip', href: '#/', 'data-status': k, onclick: (ev) => {
+    h('a', { class: 'chip', href: '/', 'data-status': k, onclick: (ev) => {
       if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.button) return;
       ev.preventDefault();
       setStatus(k);

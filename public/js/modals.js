@@ -5,7 +5,7 @@ import { loadRepos, scheduleForm } from './scheduleForm.js';
 import { scheduleView } from './schedules.js';
 import { accountOf } from './workflowFiles.js';
 
-// A schedule, or a new one, opens over the page; its address is in the hash,
+// A schedule, or a new one, opens over the page; its address is in the URL,
 // so links and Back open and close it. Closing it puts back the page's address.
 
 export let modalState = null;
@@ -32,7 +32,7 @@ export function syncModal(modal) {
     dialog.remove();
     if (modalState !== entry) return; // closed by a page change
     modalState = null;
-    history.replaceState(null, '', state.homeHref || '#/');
+    history.replaceState(null, '', state.homeHref || '/');
   });
   document.body.append(dialog);
   dialog.showModal();

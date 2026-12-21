@@ -8,7 +8,7 @@ import { applyRepoFilters, buildNavPane } from './homeNav.js';
 import { buildRunsPane } from './homeRuns.js';
 import { buildWorkflowsPane } from './homeWorkflows.js';
 import { onboarding, shell } from './layout.js';
-import { homeHref, showError } from './router.js';
+import { here, homeHref, navigate, showError } from './router.js';
 import { loadRepos } from './scheduleForm.js';
 import { figures } from './stats.js';
 
@@ -25,7 +25,7 @@ narrowScreen.addEventListener('change', () => state.home && requestAnimationFram
  * the workflow picked (or of all), with Exectly's delay where Exectly started
  * them. Each repo's workflows and runs come from GitHub (see loadOverview),
  * Exectly's schedules and dispatches from its database. Picking something
- * changes the hash, and the page redraws in place from what it has.
+ * changes the address, and the page redraws in place from what it has.
  */
 /** Put every selected row's wave on one clock (the page's), so a redraw that
  * re-inserts the row carries on the wave instead of restarting it. */
@@ -53,7 +53,7 @@ export async function renderHome(seq, sel, force = false) {
   // Loading the repos shows here in place of when the page last heard from GitHub.
   const progress = progressMeter();
   // The selected organization's Slack and Google Chat channels.
-  const notifyLink = h('a', { class: 'btn icon-btn notify-btn', href: '#/notify', 'aria-label': 'Notifications', title: 'Notifications: Slack and Google Chat' }, icon('bell', 'glyph'));
+  const notifyLink = h('a', { class: 'btn icon-btn notify-btn', href: '/notify', 'aria-label': 'Notifications', title: 'Notifications: Slack and Google Chat' }, icon('bell', 'glyph'));
   const refreshButton = h(
     'button',
     {
@@ -173,9 +173,9 @@ export async function renderHome(seq, sel, force = false) {
     page.armed = false;
     if ('wf' in next) page.autoWf = null;
     const href = homeHref(norm({ ...page.sel, ...next }));
-    if (href === (location.hash || '#/')) return void (lvl && setLevel(lvl));
+    if (href === here()) return void (lvl && setLevel(lvl));
     pendingLevel = lvl || null;
-    location.hash = href;
+    navigate(href);
   };
   const link = (next, lvl, cls, ...kids) =>
     h(
@@ -273,7 +273,7 @@ export async function renderHome(seq, sel, force = false) {
     seq,
     root,
     sel: page.sel,
-    /** Show what `next` picks (from the hash). */
+    /** Show what `next` picks (from the address). */
     select(next) {
       const prev = page.sel;
       page.sel = norm(next);

@@ -4,6 +4,7 @@ import { RUN_FILTERS } from './activity.js';
 import { h, icon, state } from './core.js';
 import { ENTRY, showWhole } from './data.js';
 import { narrowScreen } from './home.js';
+import { here, navigate } from './router.js';
 
 /**
  * Builds this part of the main page into `page`, which renderHome (home.js) shares between its parts:
@@ -15,7 +16,7 @@ export function buildKeyboard(page) {
   let navCol = 'orgs'; // the left pane's column the arrows move in
   page.runKey = null; // the run picked in the activity table, by the arrows or a click (it waves like a selection)
   page.clicked = null; // { el, key, pane }: the entry a click landed on, shown whole once the click is done
-  let hashAtDown = ''; // the hash when it was pressed: a click that changes it picks through the hash, later
+  let hereAtDown = ''; // the address when it was pressed: a click that changes it picks through the router, later
   /** Select from a key: no history entry. */
   const kbSelect = (next) => {
     page.armed = false;
@@ -93,14 +94,14 @@ export function buildKeyboard(page) {
     if (activePane === 'wfs') {
       // Its schedule, or a new one (as its Schedule button would).
       const item = page.wfList.querySelector('.wf-item.on');
-      const a = item?.querySelector('a[href^="#/s/"]') || item?.querySelector('a[href^="#/new"]');
-      if (a) location.hash = a.getAttribute('href');
+      const a = item?.querySelector('a[href^="/s/"]') || item?.querySelector('a[href^="/new"]');
+      if (a) navigate(a.getAttribute('href'));
     } else if (activePane === 'runs') {
       const tr = page.tbody.querySelector('tr.kbd-cursor');
       const gh = tr?.querySelector('a[target="_blank"]');
-      const ours = tr?.querySelector('a[href^="#/s/"]');
+      const ours = tr?.querySelector('a[href^="/s/"]');
       if (gh) window.open(gh.href, '_blank', 'noopener');
-      else if (ours) location.hash = ours.getAttribute('href');
+      else if (ours) navigate(ours.getAttribute('href'));
     }
   };
   /** Esc: the search, then the chain, then the workflow, then the repo. */
@@ -158,13 +159,13 @@ export function buildKeyboard(page) {
     const control = ev.target.closest('a:not(.nav-item), button, input, select, label');
     const entry = !control && ev.target.closest(ENTRY);
     page.clicked = entry ? { el: entry, key: entryKey(entry), pane } : null;
-    hashAtDown = location.hash;
+    hereAtDown = here();
     showCursor(false);
   };
   const onClickDone = () => {
-    // A click that changed the hash is picked a moment later, and select() reveals it then: scrolling
+    // A click that changed the address is picked a moment later, and select() reveals it then: scrolling
     // now would go to the old cursor. One that didn't (a run row, or what was picked already) is here now.
-    if (!page.clicked || location.hash !== hashAtDown) return;
+    if (!page.clicked || here() !== hereAtDown) return;
     requestAnimationFrame(showClicked);
   };
   const autoPick = (items) => {

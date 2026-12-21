@@ -1,8 +1,9 @@
-// Exectly UI: plain DOM and native ES modules (one per area, in js/), no build step. One page, with what's selected in the hash:
-//   #/?org=<login>&repo=<id>&wf=<id>&show=scheduled&status=failed
-// and two pages that open in a modal over it:
-//   #/s/<id>      one schedule          #/new?repo=<id>&workflow=<id>   a new schedule
-// Older links (#/workflows, #/a/<login>) still lead to the same page.
+// Exectly UI: plain DOM and native ES modules (one per area, in js/), no build step. One page, with what's selected in the query:
+//   /?org=<login>&repo=<id>&wf=<id>&show=scheduled&status=failed
+// and pages that open in a modal over it:
+//   /s/<id>       one schedule          /new?repo=<id>&workflow=<id>   a new schedule
+//   /chain/<id>   one chain (/edit)     /chain/new, /notify
+// The router (js/router.js) lists the page's paths.
 
 // Every area, so each sets up what it listens for (dropdowns, keys, live updates) before the first render.
 import './js/core.js';

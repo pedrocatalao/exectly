@@ -92,7 +92,7 @@ export async function callback(req: Request, env: Env, url: URL): Promise<Respon
   } catch (e) {
     const message = e instanceof Error ? e.message : 'Sign-in failed';
     console.error('sign-in failed', message);
-    return redirect(`/#/?error=${encodeURIComponent(message)}`, [clearState]);
+    return redirect(`/?error=${encodeURIComponent(message)}`, [clearState]);
   }
 }
 

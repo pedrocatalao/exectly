@@ -38,7 +38,7 @@ export function buildNavPane(page) {
   const searchBox = h('label', { class: 'search-box top-search' }, icon('search', 'glyph'), search);
   const drawNav = (animate = false) => {
     drawToggles(); // the forks count follows the organization
-    notifyLink.href = page.sel.org ? `#/notify?org=${encodeURIComponent(page.sel.org)}` : '#/notify';
+    notifyLink.href = page.sel.org ? `/notify?org=${encodeURIComponent(page.sel.org)}` : '/notify';
     orgList.replaceChildren(
       link({ org: null, repo: null, wf: null }, null, `nav-item${page.sel.org ? '' : ' on'}`, icon('all'), h('span', { class: 'label' }, 'All')),
       ...state.me.accounts.map((a) => link({ org: a.login, repo: null, wf: null }, null, `nav-item${page.sel.org === a.login ? ' on' : ''}`, avatar(a.avatar_url), h('span', { class: 'label', title: a.login }, a.login))),

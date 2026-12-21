@@ -1,27 +1,58 @@
-// The hash router, sign-in state, and the periodic access check.
+// The router (the page's own paths, see PAGES), sign-in state, and the periodic access check.
 
 import { fillChainModal, fillEditChainModal, fillNewChainModal } from './chains.js';
 import { api, app, h, state, toast } from './core.js';
 import { connectLive, reconnectLive } from './data.js';
 import { renderHome } from './home.js';
-import { renderSignedOut } from './layout.js';
+import { renderSignedOut, shell } from './layout.js';
 import { fillNewModal, fillScheduleModal, syncModal } from './modals.js';
 import { fillNotifyModal } from './notify.js';
 
+// The page's own paths. Any other path is a file (served as it is) or the Worker's (/api, /auth,
+// /webhooks); Cloudflare sends the page for a path that's neither (wrangler.jsonc), which shows
+// "not found".
+const PAGES = [/^\/$/, /^\/s\/\d+$/, /^\/new$/, /^\/chain\/new$/, /^\/chain\/\d+(\/edit)?$/, /^\/notify$/];
+
+/** @param {string} path */
+const isPage = (path) => PAGES.some((re) => re.test(path));
+
+/** Where the page is: its path and query. */
+export const here = () => location.pathname + location.search;
+
+/** Go to `href`, one of the page's own paths, as a new history entry. */
+export function navigate(href) {
+  if (href === here()) return;
+  history.pushState(null, '', href);
+  route();
+}
+
+// Links to the page's own paths change the page without loading it again. A link opened in a new
+// tab, a file (/privacy) or an anchor within the page (#faq) is left to the browser.
+document.addEventListener('click', (ev) => {
+  if (ev.defaultPrevented || ev.button || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
+  const a = /** @type {HTMLAnchorElement | null} */ (/** @type {Element} */ (ev.target).closest?.('a[href]'));
+  if (!a || a.target || a.hasAttribute('download')) return;
+  const url = new URL(a.href);
+  if (url.origin !== location.origin || url.hash || !isPage(url.pathname)) return;
+  ev.preventDefault();
+  navigate(url.pathname + url.search);
+});
+
+window.addEventListener('popstate', () => route());
+
 export function route(opts) {
-  const [path, query] = (location.hash.slice(1) || '/').split('?');
-  const params = new URLSearchParams(query || '');
+  const path = location.pathname;
+  const params = new URLSearchParams(location.search);
   if (params.get('error')) {
     toast(params.get('error'), 'bad');
     params.delete('error');
-    history.replaceState(null, '', path === '/' && !params.size ? '/' : `#${path}${params.size ? '?' + params : ''}`);
+    history.replaceState(null, '', path + (params.size ? '?' + params : ''));
   }
+  window.dispatchEvent(new Event('exectly:route'));
   if (!state.me) return renderSignedOut();
-  let m;
-  // Older links: the same page, with that organization and filter.
-  if ((m = /^\/a\/([^/]+)$/.exec(path))) return goQuietly(homeHref({ org: decodeURIComponent(m[1]), status: params.get('status') }));
-  if (path === '/workflows') return goQuietly(homeHref({ org: params.get('account'), show: params.get('show') }));
+  if (!isPage(path)) return notFound();
 
+  let m;
   let modal = null;
   if ((m = /^\/s\/(\d+)$/.exec(path))) modal = { key: `s/${m[1]}`, open: (d) => fillScheduleModal(d, Number(m[1])) };
   else if (path === '/chain/new') modal = { key: `chain/new?${params}`, open: (d) => fillNewChainModal(d, params) };
@@ -31,7 +62,7 @@ export function route(opts) {
   else if (path === '/notify') modal = { key: 'notify', open: (d) => fillNotifyModal(d, params) };
   // A modal opens over the page as it is; the page's own links set what's selected.
   const sel = modal ? state.home?.sel || selFrom(new URLSearchParams()) : selFrom(params);
-  if (!modal) state.homeHref = location.hash || '#/';
+  if (!modal) state.homeHref = here();
   const home = state.home;
   if (!opts?.quiet && home && home.seq === state.renderSeq && home.root.isConnected) home.select(sel);
   else {
@@ -43,13 +74,15 @@ export function route(opts) {
   syncModal(modal);
 }
 
-/** Swap the address for `href` (no new history entry) and show it. */
-function goQuietly(href) {
-  history.replaceState(null, '', href);
-  route();
+/** A path that's none of the page's: say so, with the way back. */
+function notFound() {
+  ++state.renderSeq; // a page still loading doesn't draw over this
+  state.home = null;
+  syncModal(null);
+  shell({}, h('div', { class: 'banner' }, 'There’s no page at this address. ', h('a', { href: '/' }, 'Go to the main page'), '.'));
 }
 
-/** What's selected, from the hash's query. */
+/** What's selected, from the address's query. */
 function selFrom(params) {
   const num = (k) => Number(params.get(k)) || null;
   return { org: params.get('org') || null, repo: num('repo'), wf: num('wf'), chain: num('chain'), show: { scheduled: 'scheduled', chained: 'chained', chains: 'chained' }[params.get('show')] || '', status: params.get('status') || 'all', q: params.get('q') || '', tag: params.get('tag') || '' };
@@ -65,7 +98,7 @@ export function homeHref(sel) {
   if (sel.status && sel.status !== 'all') q.set('status', sel.status);
   if (sel.q) q.set('q', sel.q);
   if (sel.tag) q.set('tag', sel.tag);
-  return '#/' + (q.size ? '?' + q : '');
+  return '/' + (q.size ? '?' + q : '');
 }
 
 export function showError(e) {
@@ -79,7 +112,7 @@ export async function boot() {
   // GitHub sends people back here (the App's Setup URL) right after they
   // install it or change its repos: ask GitHub again instead of using the cache.
   const fromGitHub = /[?&](installation_id|setup_action)=/.test(location.search);
-  if (fromGitHub) history.replaceState(null, '', '/' + location.hash);
+  if (fromGitHub) history.replaceState(null, '', location.pathname);
   try {
     state.me = await api(fromGitHub ? '/me?refresh=1' : '/me');
   } catch {
@@ -90,7 +123,6 @@ export async function boot() {
   connectLive();
 }
 
-window.addEventListener('hashchange', () => route());
 
 // The footer's star count, straight from GitHub's public API (60 requests an
 // hour per visitor, so it's kept for the browser session). While the repo is
@@ -173,7 +205,7 @@ async function checkAccess() {
 
 /** Draws the current page again without blanking it; skipped while someone is typing in a form or a dialog. */
 function redrawQuietly() {
-  const path = (location.hash.slice(1) || '/').split('?')[0];
+  const path = location.pathname;
   if (path === '/new' || /^\/s\//.test(path) || document.querySelector('dialog[open]')) return;
   route({ quiet: true });
 }

@@ -63,7 +63,7 @@ export async function fillNotifyModal(dialog, params) {
           h('button', { type: 'button', class: `chip${a.id === account.id ? ' on' : ''}`, onclick: () => {
             account = a;
             editing = null;
-            history.replaceState(null, '', `#/notify?org=${encodeURIComponent(a.login)}`);
+            history.replaceState(null, '', `/notify?org=${encodeURIComponent(a.login)}`);
             draw();
           } }, a.login),
         ),
@@ -222,7 +222,7 @@ export function notifyPicker(accountId, initial = []) {
     }
     const all = state.destinations ? state.destinations.filter((d) => d.account_id === id) : null;
     const org = state.me.accounts.find((a) => a.id === id)?.login;
-    const setUp = h('a', { href: org ? `#/notify?org=${encodeURIComponent(org)}` : '#/notify' }, 'Notifications');
+    const setUp = h('a', { href: org ? `/notify?org=${encodeURIComponent(org)}` : '/notify' }, 'Notifications');
     const rows = [...picks].map(([destId, events]) => {
       const d = all?.find((x) => x.id === destId);
       if (!d) return null;
