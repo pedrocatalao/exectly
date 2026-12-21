@@ -99,8 +99,11 @@ function chainApi(a: ChainRow, access: Access, runs: ReturnType<typeof runApi>[]
   };
 }
 
-/** The runs of these chains, newest first, at most `per` each, with their steps. */
-async function chainRuns(env: Env, ids: number[], per: number) {
+/**
+ * The runs of these chains, newest first, at most `per` each, with their steps. A run from before an edit
+ * can have steps in a repo the chain has since left: only people who can see that repo too get the run.
+ */
+async function chainRuns(env: Env, access: Access, ids: number[], per: number) {
   if (!ids.length) return new Map<number, ReturnType<typeof runApi>[]>();
   const runs = await env.DB.prepare(
     `SELECT r.*, a.steps_json AS chain_steps_json FROM chain_runs r JOIN chains a ON a.id = r.chain_id
@@ -110,11 +113,12 @@ async function chainRuns(env: Env, ids: number[], per: number) {
   )
     .bind(JSON.stringify(ids), per)
     .all<ChainRunRow>();
-  const steps = runs.results.length
-    ? await env.DB.prepare(`SELECT * FROM chain_steps WHERE run_id IN (SELECT value FROM json_each(?))`).bind(JSON.stringify(runs.results.map((r) => r.id))).all<ChainStepRow>()
+  const visible = runs.results.filter((r) => seesEveryRepo(r.steps_json, access));
+  const steps = visible.length
+    ? await env.DB.prepare(`SELECT * FROM chain_steps WHERE run_id IN (SELECT value FROM json_each(?))`).bind(JSON.stringify(visible.map((r) => r.id))).all<ChainStepRow>()
     : { results: [] as ChainStepRow[] };
   const out = new Map<number, ReturnType<typeof runApi>[]>();
-  for (const r of runs.results) out.set(r.chain_id, [...(out.get(r.chain_id) || []), runApi(r, steps.results)]);
+  for (const r of visible) out.set(r.chain_id, [...(out.get(r.chain_id) || []), runApi(r, steps.results)]);
   return out;
 }
 
@@ -126,7 +130,7 @@ export async function listChains(env: Env, access: Access, url: URL): Promise<Re
     .bind(accountIds(access), account ? Number(account) : null)
     .all<ChainRow>();
   const shown = rows.results.filter((a) => visibleChain(a, access));
-  const runs = await chainRuns(env, shown.map((a) => a.id), 10);
+  const runs = await chainRuns(env, access, shown.map((a) => a.id), 10);
   return json({ chains: shown.map((a) => chainApi(a, access, runs.get(a.id) || [])) });
 }
 
@@ -138,7 +142,7 @@ async function loadChain(env: Env, access: Access, id: number): Promise<ChainRow
 
 export async function getChain(env: Env, access: Access, id: number): Promise<Response> {
   const a = await loadChain(env, access, id);
-  const runs = await chainRuns(env, [a.id], 30);
+  const runs = await chainRuns(env, access, [a.id], 30);
   return json({ chain: chainApi(a, access, runs.get(a.id) || []) });
 }
 

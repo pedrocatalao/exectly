@@ -166,3 +166,34 @@ test('a chain run after an edit uses the edited steps, and the run before it is 
   const sent = w.github.calls.filter((c) => c.url.pathname.endsWith('/dispatches')).map((c) => (c.body as { inputs: { env: string } }).inputs.env);
   assert.deepEqual(sent, ['staging', 'prod']);
 });
+
+test('a chain’s old runs in a repo it has since left show only to people who can see that repo', async (t) => {
+  const w = await setup(t);
+  const step = (repo_id: number, repo: string, workflow_id: number, parent: number | null) => ({
+    repo_id, owner: 'acme', repo, workflow_id, workflow_path: '.github/workflows/x.yml', workflow_name: repo, ref: 'main', inputs: {}, parent, when: 'success',
+  });
+  const chain = (steps: unknown[]) =>
+    (w.db.db
+      .prepare(`INSERT INTO chains (account_id, name, steps_json, trigger_repo_id, trigger_workflow_id, trigger_branch, created_by, created_at, updated_at) VALUES (100, 'Release', ?, 10, 1, 'main', 1, ?, ?) RETURNING id`)
+      .get(JSON.stringify(steps), NOW, NOW) as { id: number }).id;
+  const ran = (chainId: number, steps: unknown[], githubRun: number) => {
+    const { id } = w.db.db.prepare(`INSERT INTO chain_runs (chain_id, kind, started_at, steps_json, status) VALUES (?, 'manual', ?, ?, 'succeeded') RETURNING id`).get(chainId, NOW, JSON.stringify(steps)) as { id: number };
+    w.db.db.prepare(`INSERT INTO chain_steps (run_id, step, dispatched_at, dispatch_status, workflow_run_id, status) VALUES (?, 0, ?, 200, ?, 'completed')`).run(id, NOW, githubRun);
+    return id;
+  };
+  const open = [step(10, 'site', 1, null), step(11, 'app', 2, 0)];
+  const withSecret = [step(10, 'site', 1, null), step(12, 'secret', 3, 0)];
+  const edited = chain(open);
+  ran(edited, withSecret, 501);
+  const now = ran(edited, open, 502);
+  const hidden = chain(withSecret);
+  ran(hidden, withSecret, 503);
+
+  const list = await (await w.request('/api/chains', { cookie: w.cookie })).text();
+  assert.deepEqual((JSON.parse(list) as { chains: { id: number; runs: { id: number }[] }[] }).chains.map((c) => [c.id, c.runs.map((r) => r.id)]), [[edited, [now]]]);
+  const one = await (await w.request(`/api/chains/${edited}`, { cookie: w.cookie })).text();
+  assert.ok(!list.includes('secret') && !one.includes('secret'));
+  assert.equal((await w.request(`/api/chains/${hidden}`, { cookie: w.cookie })).status, 404);
+  const { chain_steps } = (await (await w.request('/api/runs', { cookie: w.cookie })).json()) as { chain_steps: { workflow_run_id: number }[] };
+  assert.deepEqual(chain_steps.map((x) => x.workflow_run_id), [502]);
+});
