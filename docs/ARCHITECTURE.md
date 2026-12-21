@@ -66,7 +66,7 @@ The tests use Node's built-in test runner, which runs TypeScript directly. Most 
 - sign-in: the state check, sessions, signing out, deleting one's data;
 - the API and access: only repos GitHub lists for the person, push access to change anything, no cross-site changes.
 
-Plus cron parsing and time zones (including DST), `workflow_dispatch` inputs from YAML, workflow file edits, chains, RS256 signing, and the security headers. `npm run typecheck` checks the Worker, the tests and the page (the page from its JSDoc, without strict mode). GitHub Actions runs both, and bundles the Worker, on every push and pull request (`.github/workflows/ci.yml`).
+Plus cron parsing and time zones (including DST), `workflow_dispatch` inputs from YAML, workflow file edits, chains, RS256 signing, and the security headers. `npm run typecheck` checks the Worker, the tests and the page (the page from its JSDoc, without strict mode). GitHub Actions runs both, and bundles the Worker, on every push and pull request (`.github/workflows/ci.yml`); a push to `main` in exectly.at's repository then applies new migrations and deploys.
 
 ## Where the code is
 

@@ -128,6 +128,8 @@ npm run deploy
 
 When you update Exectly later and a new file appeared in `migrations/`, run `npm run db:migrate:remote` before deploying.
 
+To deploy on every push to `main` instead, as exectly.at does, use the `deploy` job in `.github/workflows/ci.yml`: put your repository's name in its `if:`, and add two Actions secrets to the repository, `CLOUDFLARE_API_TOKEN` (a token from Cloudflare's "Edit Cloudflare Workers" template, plus **D1: Edit**) and `CLOUDFLARE_ACCOUNT_ID`. It applies new migrations, then deploys, after the tests pass.
+
 ### 6. Install the App and schedule something
 
 1. Open `https://github.com/apps/<GITHUB_APP_SLUG>/installations/new`, choose your account or an org, and pick the repos.

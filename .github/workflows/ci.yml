@@ -1,5 +1,6 @@
 # On every push and pull request: the page's scripts parse, the Worker and the tests type-check, the
-# tests pass, and the Worker bundles as a deploy would.
+# tests pass, and the Worker bundles as a deploy would. A push to main (a merged pull request) then
+# deploys: new database migrations first, then the Worker.
 name: CI
 
 on:
@@ -26,3 +27,33 @@ jobs:
       - run: npm test
       - name: Worker bundles
         run: npx wrangler deploy --dry-run --outdir dist
+
+  # Only exectly.at's own repository deploys: a copy (a fork, or your own instance) skips this job
+  # unless it changes the name below and adds the two secrets. Pull requests never deploy, and
+  # GitHub doesn't give secrets to pull requests from forks.
+  deploy:
+    needs: check
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'pedrocatalao/exectly'
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: https://exectly.at
+    # One deploy at a time, in the order merged; one that started is never cut short.
+    concurrency:
+      group: deploy
+      cancel-in-progress: false
+    env:
+      # A Cloudflare API token from the "Edit Cloudflare Workers" template, plus D1: Edit.
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci
+      - name: Database migrations
+        run: npm run db:migrate:remote
+      - name: Deploy
+        run: npm run deploy
