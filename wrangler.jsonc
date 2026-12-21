@@ -4,7 +4,7 @@
 	"main": "src/index.ts",
 	"compatibility_date": "2026-12-01",
 	// The UI is static files; the Worker only runs first for its own routes, and
-	// for "/" so it can send other hosts (the old domain) to APP_URL.
+	// for "/" so it can send other hosts (www.exectly.at) to APP_URL.
 	"assets": {
 		"directory": "./public",
 		"binding": "ASSETS",
@@ -60,7 +60,7 @@
 		"host": "localhost:8787",
 		"upstream_protocol": "http"
 	},
-	// www.exectly.at and exectly.dev (the old domain) redirect to APP_URL.
+	// www.exectly.at redirects to APP_URL.
 	"routes": [
 		{
 			"pattern": "exectly.at",
@@ -68,10 +68,6 @@
 		},
 		{
 			"pattern": "www.exectly.at",
-			"custom_domain": true
-		},
-		{
-			"pattern": "exectly.dev",
 			"custom_domain": true
 		}
 	],

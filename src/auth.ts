@@ -165,20 +165,9 @@ export async function getSession(req: Request, env: Env): Promise<Session | null
   }
 
   if (row.token_expires_at - now < 5 * 60_000) {
-    if (!tokens.refresh_token) {
-      await env.DB.prepare(`DELETE FROM sessions WHERE id = ?`).bind(id).run();
-      return null;
-    }
-    try {
-      const fresh = await exchange(env, { grant_type: 'refresh_token', refresh_token: tokens.refresh_token });
-      tokens = { access_token: fresh.access_token!, refresh_token: fresh.refresh_token ?? tokens.refresh_token };
-      await env.DB.prepare(`UPDATE sessions SET token_sealed = ?, token_expires_at = ? WHERE id = ?`)
-        .bind(await sealTokens(env, fresh), tokenExpiry(fresh, now), id)
-        .run();
-    } catch {
-      await env.DB.prepare(`DELETE FROM sessions WHERE id = ?`).bind(id).run();
-      return null;
-    }
+    const fresh = await refreshTokens(env, id, row.token_sealed, row.token_expires_at, tokens, now);
+    if (!fresh) return null;
+    tokens = fresh;
   }
 
   return {
@@ -188,6 +177,40 @@ export async function getSession(req: Request, env: Env): Promise<Session | null
     accessJson: row.access_json,
     accessCheckedAt: row.access_checked_at,
   };
+}
+
+/**
+ * A new GitHub token for a session whose token is about to expire, or null if
+ * the session has to end. A page load sends several requests at once, and
+ * GitHub's refresh tokens work only once: when two requests refresh at the
+ * same moment, one of them is refused. That one takes the token the other got
+ * (or keeps the current one, still good for a few minutes) instead of ending
+ * the session. So does a refresh that fails because GitHub is down.
+ */
+export async function refreshTokens(env: Env, id: string, sealed: string, expiresAt: number, tokens: StoredTokens, now: number): Promise<StoredTokens | null> {
+  if (tokens.refresh_token) {
+    try {
+      const fresh = await exchange(env, { grant_type: 'refresh_token', refresh_token: tokens.refresh_token });
+      const next = { access_token: fresh.access_token!, refresh_token: fresh.refresh_token ?? tokens.refresh_token };
+      await env.DB.prepare(`UPDATE sessions SET token_sealed = ?, token_expires_at = ? WHERE id = ?`)
+        .bind(await seal(env.SESSION_SECRET, JSON.stringify(next)), tokenExpiry(fresh, now), id)
+        .run();
+      return next;
+    } catch (e) {
+      // Another request may have refreshed it first, and may still be saving the new token: look twice.
+      for (const wait of [0, 1500]) {
+        if (wait) await new Promise((r) => setTimeout(r, wait));
+        const row = await env.DB.prepare(`SELECT token_sealed FROM sessions WHERE id = ?`).bind(id).first<{ token_sealed: string }>();
+        if (!row) return null; // signed out meanwhile
+        if (row.token_sealed !== sealed) return JSON.parse(await unseal(env.SESSION_SECRET, row.token_sealed)) as StoredTokens;
+      }
+      console.error('refreshing the GitHub token failed', e instanceof Error ? e.message : e);
+    }
+  }
+  // The current token still works until it expires: the next request tries again.
+  if (expiresAt > now) return tokens;
+  await env.DB.prepare(`DELETE FROM sessions WHERE id = ?`).bind(id).run();
+  return null;
 }
 
 async function exchange(env: Env, params: Record<string, string>): Promise<TokenResponse> {
