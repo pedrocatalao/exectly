@@ -117,3 +117,18 @@ export function stepsLine(steps: Pick<Step, 'repo' | 'workflow_name' | 'parent' 
   const rest = steps.length - path.length;
   return rest ? `${line} · +${rest} if something fails` : line;
 }
+
+/**
+ * Whether someone who can see these repos may see a chain with these steps (its
+ * steps_json): only if they can see every repo it runs in. Unreadable steps: no.
+ */
+export function seesEveryRepo(stepsJson: string, access: { repos: { id: number }[] }): boolean {
+  let steps: unknown;
+  try {
+    steps = JSON.parse(stepsJson);
+  } catch {
+    return false;
+  }
+  if (!Array.isArray(steps) || !steps.length) return false;
+  return steps.every((s: { repo_id?: number }) => access.repos.some((r) => r.id === s.repo_id));
+}

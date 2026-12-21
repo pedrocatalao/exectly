@@ -13,7 +13,7 @@ import { type GhRun, toRun } from './live.ts';
 import { type CronToAdd, EditError, type WorkflowChange, applyChange } from './workflowEdit.ts';
 import { type FlowJob, type GhCron, type WorkflowInput, dispatchInfo, flowJobs, ghCrons, listDispatchable, listWorkflows } from './workflows.ts';
 import { changedInputs, parseJson, validTags } from './scheduleLabels.ts';
-import { MAX_STEPS, type Step, WHENS, type When, stepsLine, treeProblem } from './chains.ts';
+import { MAX_STEPS, type Step, WHENS, type When, seesEveryRepo, stepsLine, treeProblem } from './chains.ts';
 import { type ChainRow, cancelChainRun, parseSteps, runChainNow as startRunNow } from './chainRunner.ts';
 
 const MAX_INPUTS = 25;
@@ -1024,14 +1024,24 @@ async function listRuns(env: Env, access: Access, url: URL): Promise<Response> {
     // GitHub runs that were part of a chain: Activity says which chain started a step (triggered = 0),
     // and under Chained it lists them all, the runs that started a chain included (triggered = 1).
     env.DB.prepare(
-      `SELECT st.workflow_run_id, st.step, st.triggered, json_array_length(r.steps_json) AS steps, r.chain_id, a.name AS chain_name
+      `SELECT st.workflow_run_id, st.step, st.triggered, json_array_length(r.steps_json) AS steps, r.chain_id, a.name AS chain_name,
+              a.steps_json AS chain_steps_json
          FROM chain_steps st JOIN chain_runs r ON r.id = st.run_id JOIN chains a ON a.id = r.chain_id
         WHERE st.workflow_run_id IS NOT NULL AND a.account_id IN (SELECT value FROM json_each(?1))
           AND (?2 IS NULL OR a.account_id = ?2)
         ORDER BY st.id DESC LIMIT 300`,
     ).bind(JSON.stringify(access.accounts.map((a) => a.id)), account ? Number(account) : null),
   ]);
-  return json({ runs: rows.results, chain_steps: steps.results });
+  // Only chains this person may see (every repo they run in): the others' runs show as plain runs.
+  const seen = new Map<string, boolean>();
+  const visible = (steps.results as { chain_steps_json: string }[])
+    .filter((x) => {
+      let ok = seen.get(x.chain_steps_json);
+      if (ok === undefined) seen.set(x.chain_steps_json, (ok = seesEveryRepo(x.chain_steps_json, access)));
+      return ok;
+    })
+    .map(({ chain_steps_json: _, ...x }) => x);
+  return json({ runs: rows.results, chain_steps: visible });
 }
 
 // ---- chains ----
@@ -1040,8 +1050,9 @@ const MAX_NAME = 80;
 
 /** Seen only by people who can see every repo it runs in. */
 function visibleChain(a: ChainRow, access: Access): boolean {
-  return access.accounts.some((x) => x.id === a.account_id) && parseSteps(a.steps_json).every((s) => access.repos.some((r) => r.id === s.repo_id));
+  return access.accounts.some((x) => x.id === a.account_id) && seesEveryRepo(a.steps_json, access);
 }
+
 
 function canChangeChain(a: { steps_json: string }, access: Access): boolean {
   return parseSteps(a.steps_json).every((s) => access.repos.find((r) => r.id === s.repo_id)?.can_write);
