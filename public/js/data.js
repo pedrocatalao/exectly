@@ -121,6 +121,18 @@ const EXPECT_MS = 3_000;
 
 const EXPECT_FOR_MS = 45_000;
 
+// A sweep reads every repo on the page again (those read in the last half minute aside), not only
+// those with a run under way: a run can start anywhere while push was away (the tab hidden, the
+// laptop asleep, the socket dropped) or when a webhook goes missing. It runs every few minutes,
+// and right away when the page is seen again or push reconnects.
+const SWEEP_MS = 5 * 60_000;
+
+ // with push
+const SWEEP_POLL_MS = 60_000;
+
+ // without push
+let lastSweep = Date.now();
+
 let liveTimer = null;
 
 // repo id → { until, known }: a run was just started there; `known` are the
@@ -153,16 +165,27 @@ async function liveTick() {
   if (!live || live.seq !== state.renderSeq) return;
   if (document.visibilityState !== 'visible') return scheduleLive(POLL_MS);
   const alive = () => live.seq === state.renderSeq;
-  const due = live.repos.filter((r) => isExpecting(r.id) || hasActiveRuns(r.id));
+  const watched = (r) => isExpecting(r.id) || hasActiveRuns(r.id);
+  const sweep = Date.now() - lastSweep >= (pushConnected() ? SWEEP_MS : SWEEP_POLL_MS);
+  if (sweep) lastSweep = Date.now();
+  const stale = (r) => Date.now() - (state.actions.get(r.id)?.at || 0) >= ACTIONS_TTL_MS;
+  const due = live.repos.filter((r) => watched(r) || (sweep && stale(r)));
   const onFresh = (r, data) => {
     if (!data || !alive()) return;
     const e = expecting.get(r.id);
     if (e && data.runs.some((run) => !e.known.has(run.id))) expecting.delete(r.id);
     live.onData(r, data, null);
   };
-  await eachLimited(due, LOAD_CONCURRENCY, (r) => fetchActions(r, true), onFresh, alive).catch(() => {});
+  // A watched repo is read from GitHub; a swept one may come from the server's half-minute cache.
+  await eachLimited(due, LOAD_CONCURRENCY, (r) => fetchActions(r, watched(r)), onFresh, alive).catch(() => {});
   if (!alive()) return;
   scheduleLive(live.repos.some((r) => isExpecting(r.id)) ? EXPECT_MS : liveInterval());
+}
+
+/** Sweep every repo on the page soon: it may have missed runs while it wasn't looking. */
+function catchUp() {
+  lastSweep = 0;
+  if (state.live) scheduleLive(EXPECT_MS);
 }
 
 /** A run was just started in this repo: watch it closely until it shows up. */
@@ -207,7 +230,10 @@ document.addEventListener('visibilitychange', () => {
         s.ws.close(1000);
       }
     }, HIDDEN_CLOSE_MS);
-  } else if (state.me) connectLive();
+  } else if (state.me) {
+    connectLive();
+    catchUp();
+  }
 });
 
 const pushConnected = () => [...sockets.values()].some((s) => s.ws.readyState === WebSocket.OPEN);
@@ -232,7 +258,7 @@ function openSocket(accountId, attempt) {
   ws.onopen = () => {
     attempt = 0;
     entry.ping = setInterval(() => ws.readyState === WebSocket.OPEN && ws.send('ping'), PING_MS);
-    if (state.live) scheduleLive(EXPECT_MS); // catch up on anything missed while disconnected
+    catchUp(); // anything missed while disconnected
   };
   ws.onmessage = (ev) => {
     if (ev.data === 'pong') return;
