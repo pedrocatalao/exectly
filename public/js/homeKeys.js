@@ -66,10 +66,10 @@ export function buildKeyboard(page) {
       if (across) return ((navCol = d > 0 ? 'repos' : 'orgs'), showCursor());
       if (navCol === 'orgs') {
         const org = step([null, ...state.me.accounts.map((a) => a.login)], page.sel.org, d);
-        if (org !== page.sel.org) kbSelect({ org, repo: null, wf: null });
+        if (org !== page.sel.org) kbSelect({ org, repo: null, wf: null, chain: null });
       } else {
         const repo = step([null, ...inOrg().filter(hasWorkflows).map((r) => r.id)], page.sel.repo, d);
-        if (repo !== page.sel.repo) kbSelect({ repo, wf: null });
+        if (repo !== page.sel.repo) kbSelect({ repo, wf: null, chain: null });
       }
     } else if (activePane === 'wfs') {
       if (across) return page.setShow(step(['', 'scheduled', 'chained'], page.sel.show, d));

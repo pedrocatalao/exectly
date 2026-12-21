@@ -26,22 +26,23 @@ export async function listRuns(env: Env, access: Access, url: URL): Promise<Resp
     // and under Chained it lists them all, the runs that started a chain included (triggered = 1).
     env.DB.prepare(
       `SELECT st.workflow_run_id, st.step, st.triggered, json_array_length(r.steps_json) AS steps, r.chain_id, a.name AS chain_name,
-              a.steps_json AS chain_steps_json
+              a.steps_json AS chain_steps_json, r.steps_json AS run_steps_json
          FROM chain_steps st JOIN chain_runs r ON r.id = st.run_id JOIN chains a ON a.id = r.chain_id
         WHERE st.workflow_run_id IS NOT NULL AND a.account_id IN (SELECT value FROM json_each(?1))
           AND (?2 IS NULL OR a.account_id = ?2)
         ORDER BY st.id DESC LIMIT 300`,
     ).bind(accountIds(access), account ? Number(account) : null),
   ]);
-  // Only chains this person may see (every repo they run in): the others' runs show as plain runs.
+  // Only chains this person may see (every repo they run in, now and in that run): the others' runs show as plain runs.
   const seen = new Map<string, boolean>();
-  const visible = (steps.results as { chain_steps_json: string }[])
-    .filter((x) => {
-      let ok = seen.get(x.chain_steps_json);
-      if (ok === undefined) seen.set(x.chain_steps_json, (ok = seesEveryRepo(x.chain_steps_json, access)));
-      return ok;
-    })
-    .map(({ chain_steps_json: _, ...x }) => x);
+  const sees = (stepsJson: string) => {
+    let ok = seen.get(stepsJson);
+    if (ok === undefined) seen.set(stepsJson, (ok = seesEveryRepo(stepsJson, access)));
+    return ok;
+  };
+  const visible = (steps.results as { chain_steps_json: string; run_steps_json: string }[])
+    .filter((x) => sees(x.chain_steps_json) && sees(x.run_steps_json))
+    .map(({ chain_steps_json: _, run_steps_json: __, ...x }) => x);
   return json({ runs: rows.results, chain_steps: visible });
 }
 

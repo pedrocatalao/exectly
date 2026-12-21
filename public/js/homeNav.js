@@ -49,8 +49,8 @@ export function buildNavPane(page) {
     syncRows(
       orgList,
       [
-        keyed(orgList, 'all', link({ org: null, repo: null, wf: null }, null, `nav-item${page.sel.org ? '' : ' on'}`, icon('all'), h('span', { class: 'label' }, 'All'))),
-        ...state.me.accounts.map((a) => keyed(orgList, String(a.id), link({ org: a.login, repo: null, wf: null }, null, `nav-item${page.sel.org === a.login ? ' on' : ''}`, avatar(a.avatar_url), h('span', { class: 'label', title: a.login }, a.login)))),
+        keyed(orgList, 'all', link({ org: null, repo: null, wf: null, chain: null }, null, `nav-item${page.sel.org ? '' : ' on'}`, icon('all'), h('span', { class: 'label' }, 'All'))),
+        ...state.me.accounts.map((a) => keyed(orgList, String(a.id), link({ org: a.login, repo: null, wf: null, chain: null }, null, `nav-item${page.sel.org === a.login ? ' on' : ''}`, avatar(a.avatar_url), h('span', { class: 'label', title: a.login }, a.login)))),
       ],
       false,
     );
@@ -60,12 +60,12 @@ export function buildNavPane(page) {
     syncRows(
       repoList,
       [
-        keyed(repoList, 'all', link({ repo: null, wf: null }, 'wfs', `nav-item${page.sel.repo ? '' : ' on'}`, h('span', { class: 'label' }, 'All repositories'))),
+        keyed(repoList, 'all', link({ repo: null, wf: null, chain: null }, 'wfs', `nav-item${page.sel.repo ? '' : ' on'}`, h('span', { class: 'label' }, 'All repositories'))),
         ...repos.map((r) =>
           keyed(
             repoList,
             String(r.id),
-            link({ repo: r.id, wf: null }, 'wfs', `nav-item${page.sel.repo === r.id ? ' on' : ''}`, h('span', { class: 'label repo-name', title: r.full_name }, h('span', { class: 'owner' }, `${r.owner}/`), r.name)),
+            link({ repo: r.id, wf: null, chain: null }, 'wfs', `nav-item${page.sel.repo === r.id ? ' on' : ''}`, h('span', { class: 'label repo-name', title: r.full_name }, h('span', { class: 'owner' }, `${r.owner}/`), r.name)),
           ),
         ),
         ...(!repos.length
