@@ -8,6 +8,9 @@ import { rememberSignedIn, route } from './router.js';
 /**
  * Page frame: the top bar, with `status` (when the page last updated, and its
  * refresh button) next to the account, and the content below.
+ *
+ * @param {{ status?: Node, search?: Node }} parts
+ * @param {...any} content
  */
 export function shell({ status, search } = {}, ...content) {
   const quiet = state.quietSeq === state.renderSeq && app.querySelector('main');

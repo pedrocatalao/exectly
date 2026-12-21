@@ -35,3 +35,8 @@ export async function withRepo(data: Record<string, unknown>, repo: RepoAccess):
 export function accessibleIds(access: Access): string {
   return JSON.stringify(access.repos.map((r) => r.id));
 }
+
+/** The person's accounts' ids, as JSON for `json_each(?)`. */
+export function accountIds(access: Access): string {
+  return JSON.stringify(access.accounts.map((a) => a.id));
+}

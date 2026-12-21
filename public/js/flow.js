@@ -106,8 +106,8 @@ export function flowGraph(nodes, onOpen) {
   const NS = 'http://www.w3.org/2000/svg';
   const svg = document.createElementNS(NS, 'svg');
   svg.setAttribute('class', 'flow-lines');
-  svg.setAttribute('width', width);
-  svg.setAttribute('height', height);
+  svg.setAttribute('width', String(width));
+  svg.setAttribute('height', String(height));
   for (const b of nodes) {
     for (const need of b.job?.needs || []) {
       for (const a of nodes.filter((x) => x.job?.id === need)) {

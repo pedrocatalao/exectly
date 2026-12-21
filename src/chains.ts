@@ -8,9 +8,9 @@
 // success and one for failure, or a single one for either way, so a run always
 // follows one path.
 
-import { MAX_CHAIN_STEPS, runsAfter } from '../public/shared/rules.js';
+import { MAX_CHAIN_STEPS, nextStep, runsAfter } from '../public/shared/rules.js';
 
-export { runsAfter };
+export { nextStep, runsAfter };
 
 export type When = 'success' | 'failure' | 'always';
 export const WHENS: When[] = ['success', 'failure', 'always'];
@@ -42,12 +42,6 @@ export interface StepResult {
 export type RunStatus = 'succeeded' | 'failed' | 'cancelled';
 
 export type NextAction = { kind: 'wait' } | { kind: 'dispatch'; step: number } | { kind: 'finish'; status: RunStatus };
-
-/** The step that runs after step `i` ended with `conclusion`, or -1 for none. */
-export function nextStep(steps: Pick<Step, 'parent' | 'when'>[], i: number, conclusion: string | null): number {
-  if (conclusion === 'cancelled') return -1;
-  return steps.findIndex((s, k) => k > 0 && s.parent === i && runsAfter(s.when, conclusion));
-}
 
 /**
  * Given the steps and the results of the ones started so far (by step), what

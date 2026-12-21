@@ -124,3 +124,15 @@ test('Run now dispatches as the person, with their own token', async (t) => {
   // Its schedule stays as it was.
   assert.deepEqual(w.db.rows(`SELECT next_run_at FROM schedules`), [{ next_run_at: NOW + 3_600_000 }]);
 });
+
+test('an account found reinstalled without its webhook is reconnected, and no longer due for deletion', async (t) => {
+  const w = await setup(t);
+  // Uninstalled 10 days ago; the reinstall's webhook never came.
+  w.db.db.prepare(`UPDATE accounts SET installation_id = NULL, uninstalled_at = ?`).run(NOW - 10 * 86_400_000);
+  const id = schedule(w, { enabled: 0, next_run_at: null, pause_kind: 'uninstalled' });
+
+  await w.request('/api/repos', { cookie: w.cookie });
+
+  assert.deepEqual(w.db.rows(`SELECT installation_id, uninstalled_at FROM accounts`), [{ installation_id: 900, uninstalled_at: null }]);
+  assert.deepEqual(w.db.rows(`SELECT enabled, pause_kind FROM schedules WHERE id = ?`, id), [{ enabled: 1, pause_kind: null }]);
+});

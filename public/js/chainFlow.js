@@ -1,6 +1,6 @@
 // A chain's steps drawn as a flow, the path a run took, and the panel under Activity that shows them.
 
-import { runsAfter } from '../shared/rules.js';
+import { nextStep, runsAfter } from '../shared/rules.js';
 import { chainChildren, chainRunPill, chainRunState, chainTrigger, WHEN_LANE } from './chains.js';
 import { api, h, icon, pill } from './core.js';
 import { flowHeight, resizablePanel, spanOf } from './flow.js';
@@ -61,8 +61,8 @@ export function chainFlow(steps, runStatus = null, edit = null) {
   const NS = 'http://www.w3.org/2000/svg';
   const svg = document.createElementNS(NS, 'svg');
   svg.setAttribute('class', 'flow-lines');
-  svg.setAttribute('width', width);
-  svg.setAttribute('height', height);
+  svg.setAttribute('width', String(width));
+  svg.setAttribute('height', String(height));
   for (const k of shown.slice(1)) {
     const st = steps[k];
     const p = pos(st.parent);
@@ -79,8 +79,8 @@ export function chainFlow(steps, runStatus = null, edit = null) {
     if (st.when !== 'success' || y1 !== y2) {
       const t = document.createElementNS(NS, 'text');
       // Under the line: a branch comes down from above, so the curve stays clear of it.
-      t.setAttribute('x', x2 - 4);
-      t.setAttribute('y', y1 === y2 ? y2 - 5 : y2 + 13);
+      t.setAttribute('x', String(x2 - 4));
+      t.setAttribute('y', String(y1 === y2 ? y2 - 5 : y2 + 13));
       t.setAttribute('text-anchor', 'end');
       t.setAttribute('class', `${WHEN_LANE[st.when]}${off ? ' off' : ''}`);
       t.textContent = { success: 'succeeds', failure: 'fails', always: 'either way' }[st.when];
@@ -174,8 +174,8 @@ export function runPath(steps) {
   while (cur >= 0 && steps[cur]) {
     out.push(cur);
     const r = steps[cur].run;
-    if (!r || r.status !== 'completed' || r.conclusion === 'cancelled') break;
-    cur = chainChildren(steps, cur).find((k) => runsAfter(steps[k].when, r.conclusion)) ?? -1;
+    if (!r || r.status !== 'completed') break;
+    cur = nextStep(steps, cur, r.conclusion);
   }
   return out;
 }

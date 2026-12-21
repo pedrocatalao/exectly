@@ -158,7 +158,7 @@ function openDropdown(sel, btn) {
 new MutationObserver((records) => {
   for (const r of records)
     for (const n of r.addedNodes) {
-      if (n.nodeType !== 1) continue;
+      if (!(n instanceof Element)) continue;
       if (n.tagName === 'SELECT') enhanceSelect(n);
       else n.querySelectorAll?.('select').forEach(enhanceSelect);
     }

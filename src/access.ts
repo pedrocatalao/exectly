@@ -131,19 +131,10 @@ export async function getAccess(env: Env, session: Session, force = false): Prom
     ),
   };
 
-  // Keep the accounts table current (webhooks do this too). A row is only
-  // written when something changed, e.g. the App was reinstalled and the
-  // webhook never reached us; then that account's schedules reconnect.
-  const upserts = installations.map((i) =>
-    env.DB.prepare(
-      `INSERT INTO accounts (id, login, type, avatar_url, installation_id, suspended, created_at, updated_at)
-       VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6, ?6)
-       ON CONFLICT(id) DO UPDATE SET login = excluded.login, avatar_url = excluded.avatar_url,
-         installation_id = excluded.installation_id, suspended = 0, updated_at = excluded.updated_at
-       WHERE accounts.login IS NOT excluded.login OR accounts.avatar_url IS NOT excluded.avatar_url
-          OR accounts.installation_id IS NOT excluded.installation_id OR accounts.suspended <> 0`,
-    ).bind(i.account.id, i.account.login, i.account.type, i.account.avatar_url, i.id, now),
-  );
+  // Keep the accounts table current (webhooks do this too), e.g. when the App
+  // was reinstalled and the webhook never reached us; then that account's
+  // schedules reconnect.
+  const upserts = installations.map((i) => saveAccount(env, i, now));
   const results = await env.DB.batch([
     ...upserts,
     env.DB.prepare(`UPDATE sessions SET access_json = ?, access_checked_at = ? WHERE id = ?`).bind(JSON.stringify(access), now, session.id),
@@ -155,6 +146,28 @@ export async function getAccess(env: Env, session: Session, force = false): Prom
   session.accessJson = JSON.stringify(access);
   session.accessCheckedAt = now;
   return access;
+}
+
+/**
+ * Attach an installation to its account: a new account, or one whose App was reinstalled (a new
+ * installation id), unsuspended or renamed. The account and its schedules stay; an uninstalled one is no
+ * longer due for deletion. Writes only when something changed, so `meta.changes` says whether it did.
+ */
+export function saveAccount(
+  env: Env,
+  installation: { id: number; account: { id: number; login: string; type: string; avatar_url: string } },
+  now: number,
+): D1PreparedStatement {
+  const { id, account } = installation;
+  return env.DB.prepare(
+    `INSERT INTO accounts (id, login, type, avatar_url, installation_id, suspended, created_at, updated_at)
+     VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6, ?6)
+     ON CONFLICT(id) DO UPDATE SET login = excluded.login, avatar_url = excluded.avatar_url,
+       installation_id = excluded.installation_id, suspended = 0, uninstalled_at = NULL, updated_at = excluded.updated_at
+     WHERE accounts.login IS NOT excluded.login OR accounts.avatar_url IS NOT excluded.avatar_url
+        OR accounts.installation_id IS NOT excluded.installation_id OR accounts.suspended <> 0
+        OR accounts.uninstalled_at IS NOT NULL`,
+  ).bind(account.id, account.login, account.type, account.avatar_url, id, now);
 }
 
 function editPermissions(i: GhInstallation, app: AppInfo | null): Pick<Account, 'missing_permissions' | 'fix'> {

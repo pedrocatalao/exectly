@@ -8,7 +8,7 @@ import { json } from '../util.ts';
 import { type GhRun, toRun } from '../live.ts';
 import { type GhCron, ghCrons } from '../workflows.ts';
 import { seesEveryRepo } from '../chains.ts';
-import { accessibleIds } from './http.ts';
+import { accessibleIds, accountIds } from './http.ts';
 import { CRON_RUNS, CRON_RUNS_CACHE_SECONDS, cronsAtCommit } from './schedules.ts';
 
 export async function listRuns(env: Env, access: Access, url: URL): Promise<Response> {
@@ -31,7 +31,7 @@ export async function listRuns(env: Env, access: Access, url: URL): Promise<Resp
         WHERE st.workflow_run_id IS NOT NULL AND a.account_id IN (SELECT value FROM json_each(?1))
           AND (?2 IS NULL OR a.account_id = ?2)
         ORDER BY st.id DESC LIMIT 300`,
-    ).bind(JSON.stringify(access.accounts.map((a) => a.id)), account ? Number(account) : null),
+    ).bind(accountIds(access), account ? Number(account) : null),
   ]);
   // Only chains this person may see (every repo they run in): the others' runs show as plain runs.
   const seen = new Map<string, boolean>();

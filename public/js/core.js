@@ -43,6 +43,11 @@ export function avatar(url, size = 44) {
   return h('img', { src: url + (url.includes('?') ? '&' : '?') + 's=' + size, alt: '', loading: 'lazy' });
 }
 
+/**
+ * Calls the Worker's API at `/api` + `path`, sending `body` as JSON when there is one.
+ * @param {string} path
+ * @param {{ method?: string, body?: unknown }} [opts]
+ */
 export async function api(path, { method = 'GET', body } = {}) {
   const res = await fetch('/api' + path, {
     method,
@@ -129,7 +134,7 @@ const GLOW_MS = 450;
 
 // Icon buttons' symbols glow and fade when clicked.
 document.addEventListener('click', (e) => {
-  const b = e.target.closest?.('.btn.icon-btn, .inline-icon, .row-icon');
+  const b = /** @type {HTMLButtonElement | null} */ (/** @type {Element} */ (e.target).closest?.('.btn.icon-btn, .inline-icon, .row-icon'));
   if (!b || b.disabled) return;
   b.classList.remove('glow');
   void b.offsetWidth; // restart the animation on a quick second click

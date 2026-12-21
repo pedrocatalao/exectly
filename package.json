@@ -9,7 +9,7 @@
     "deploy": "wrangler deploy",
     "db:migrate:local": "wrangler d1 migrations apply exectly --local",
     "db:migrate:remote": "wrangler d1 migrations apply exectly --remote",
-    "typecheck": "tsc --noEmit && tsc --noEmit -p test",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p test && tsc -p tsconfig.page.json",
     "test": "node --import ./test/support/setup.ts --test test/*.test.ts"
   },
   "dependencies": {

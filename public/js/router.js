@@ -98,7 +98,7 @@ window.addEventListener('hashchange', () => route());
 const REPO_API = 'https://api.github.com/repos/pedrocatalao/exectly';
 
 export async function showStars() {
-  const el = document.querySelector('.site-footer .stars');
+  const el = /** @type {HTMLElement | null} */ (document.querySelector('.site-footer .stars'));
   if (!el) return;
   let stars = null;
   try {

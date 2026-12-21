@@ -5,7 +5,7 @@ import { type Session } from '../auth.ts';
 import type { Env } from '../env.ts';
 import { HttpError, json, seal, unseal } from '../util.ts';
 import { type DestinationKind, KIND_LABEL, canChange, postMessage, urlHint, validName, validWebhook } from '../notify.ts';
-import { readBody } from './http.ts';
+import { accountIds, readBody } from './http.ts';
 
 interface DestinationRow {
   id: number;
@@ -49,7 +49,7 @@ function destinationApi(d: DestinationRow, access: Access) {
 
 export async function listDestinations(env: Env, access: Access): Promise<Response> {
   const rows = await env.DB.prepare(`${DESTINATION_SELECT} WHERE d.account_id IN (SELECT value FROM json_each(?)) ORDER BY d.name COLLATE NOCASE, d.id`)
-    .bind(JSON.stringify(access.accounts.map((a) => a.id)))
+    .bind(accountIds(access))
     .all<DestinationRow>();
   return json({ destinations: rows.results.map((d) => destinationApi(d, access)) });
 }

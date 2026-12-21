@@ -10,7 +10,7 @@ import { parseJson, validTags } from '../scheduleLabels.ts';
 import { MAX_CHAIN_STEPS, MAX_NAME } from '../../public/shared/rules.js';
 import { type Step, WHENS, type When, seesEveryRepo, stepsLine, treeProblem } from '../chains.ts';
 import { type ChainRow, cancelChainRun, parseSteps, runChainNow as startRunNow } from '../chainRunner.ts';
-import { readBody } from './http.ts';
+import { accountIds, readBody } from './http.ts';
 import { validInputs, validRef } from './schedules.ts';
 
 
@@ -119,7 +119,7 @@ export async function listChains(env: Env, access: Access, url: URL): Promise<Re
   const rows = await env.DB.prepare(
     `SELECT * FROM chains WHERE account_id IN (SELECT value FROM json_each(?1)) AND (?2 IS NULL OR account_id = ?2) ORDER BY name COLLATE NOCASE, id`,
   )
-    .bind(JSON.stringify(access.accounts.map((a) => a.id)), account ? Number(account) : null)
+    .bind(accountIds(access), account ? Number(account) : null)
     .all<ChainRow>();
   const shown = rows.results.filter((a) => visibleChain(a, access));
   const runs = await chainRuns(env, shown.map((a) => a.id), 10);

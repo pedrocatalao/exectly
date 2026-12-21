@@ -182,6 +182,8 @@ function workflowPicker({ repos, sameAs, usedAt, onPick, trigger = () => false }
  * workflow, branch, inputs, and when it runs), half the room each. Clicking
  * a box picks the step to edit; a (+) beside one adds a step after it. Steps
  * are sent as a list, each after the one it follows, naming it.
+ *
+ * @param {{ chain?: any, account?: any, prefill?: { repoId?: number, workflowId?: number }, onCancel?: () => void }} [opts]
  */
 export function chainForm({ chain, account, prefill = {}, onCancel } = {}) {
   const editing = Boolean(chain);

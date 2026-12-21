@@ -1,5 +1,6 @@
 // GitHub App webhooks: installation lifecycle and workflow_run results.
 
+import { saveAccount } from './access.ts';
 import { onRunFinished, onStepRun } from './chainRunner.ts';
 import { resumeAccount } from './dispatcher.ts';
 import type { Env } from './env.ts';
@@ -64,16 +65,7 @@ async function onInstallation(env: Env, e: InstallationEvent, now: number): Prom
     case 'created':
     case 'new_permissions_accepted':
     case 'unsuspend':
-      // Attach (or re-attach) the installation to the account. A reinstall
-      // brings a new installation id; the account and its schedules stay.
-      await env.DB.prepare(
-        `INSERT INTO accounts (id, login, type, avatar_url, installation_id, suspended, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6, ?6)
-         ON CONFLICT(id) DO UPDATE SET login = excluded.login, avatar_url = excluded.avatar_url,
-           installation_id = excluded.installation_id, suspended = 0, uninstalled_at = NULL, updated_at = excluded.updated_at`,
-      )
-        .bind(account.id, account.login, account.type, account.avatar_url, id, now)
-        .run();
+      await saveAccount(env, e.installation, now).run();
       await resumeAccount(env, account.id, ['uninstalled', 'suspended']);
       break;
     case 'suspend':

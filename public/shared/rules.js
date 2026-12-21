@@ -21,3 +21,16 @@ export function runsAfter(when, conclusion) {
   const ok = conclusion === 'success';
   return when === 'always' || (when === 'success' ? ok : !ok);
 }
+
+/**
+ * The step that runs after step `i` ended with `conclusion`, or -1 for none. A step has at most one step
+ * after it for each outcome, so a run follows one path; a cancelled one stops.
+ * @param {{ parent: number | null, when: 'success' | 'failure' | 'always' }[]} steps
+ * @param {number} i
+ * @param {string | null} conclusion
+ * @returns {number}
+ */
+export function nextStep(steps, i, conclusion) {
+  if (conclusion === 'cancelled') return -1;
+  return steps.findIndex((s, k) => k > 0 && s.parent === i && runsAfter(s.when, conclusion));
+}

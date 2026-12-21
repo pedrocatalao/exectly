@@ -242,6 +242,7 @@ export function scheduleCell(w, sched, canRun, removeCron, tagLink = null) {
     const words = w.crons.map((c, i) => w.cron_descriptions?.[i] || c.cron);
     const last = w.github_last_scheduled;
     const zones = `GitHub cron, ${[...new Set(w.crons.map((c) => c.timezone))].join(' / ')}`;
+    /** @type {string | (string | Node)[]} */
     let lateness = zones;
     if (last) {
       const late = last.late_ms;

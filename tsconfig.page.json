@@ -1,0 +1,17 @@
+{
+  // The page's own code: plain JS, checked by TypeScript from its JSDoc. Nothing is emitted.
+  "compilerOptions": {
+    "target": "es2022",
+    "module": "es2022",
+    "moduleResolution": "bundler",
+    "lib": ["es2023", "dom", "dom.iterable"],
+    "allowJs": true,
+    "checkJs": true,
+    "noEmit": true,
+    "strict": false,
+    "noUnusedLocals": true,
+    "skipLibCheck": true,
+    "types": []
+  },
+  "include": ["public/*.js", "public/js/*.js", "public/shared/*.js"]
+}

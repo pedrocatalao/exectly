@@ -15,6 +15,11 @@ export async function loadRepos() {
 /**
  * The create/edit form. With `schedule`, or `fixed` (a new schedule for the
  * workflow in `prefill`), repo and workflow are set and not shown.
+ *
+ * @param {{
+ *   schedule?: any, account?: any, fixed?: boolean, onCancel?: () => void,
+ *   prefill?: { repoId?: number, workflowId?: number, cron?: string, timezone?: string },
+ * }} [opts]
  */
 export function scheduleForm({ schedule, account, prefill = {}, fixed = false, onCancel } = {}) {
   const editing = Boolean(schedule);

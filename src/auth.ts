@@ -98,7 +98,7 @@ export async function callback(req: Request, env: Env, url: URL): Promise<Respon
 
 export async function logout(req: Request, env: Env): Promise<Response> {
   const raw = getCookie(req, SESSION_COOKIE);
-  if (raw) await env.DB.prepare(`DELETE FROM sessions WHERE id = ?`).bind(await sha256Hex(raw)).run();
+  if (raw) await endSession(env, await sha256Hex(raw));
   return redirect('/', [cookie(SESSION_COOKIE, '', 0, isSecureOrigin(env.APP_URL))]);
 }
 
@@ -160,7 +160,7 @@ export async function getSession(req: Request, env: Env): Promise<Session | null
   try {
     tokens = JSON.parse(await unseal(env.SESSION_SECRET, row.token_sealed)) as StoredTokens;
   } catch {
-    await env.DB.prepare(`DELETE FROM sessions WHERE id = ?`).bind(id).run();
+    await endSession(env, id);
     return null;
   }
 
@@ -209,7 +209,7 @@ export async function refreshTokens(env: Env, id: string, sealed: string, expire
   }
   // The current token still works until it expires: the next request tries again.
   if (expiresAt > now) return tokens;
-  await env.DB.prepare(`DELETE FROM sessions WHERE id = ?`).bind(id).run();
+  await endSession(env, id);
   return null;
 }
 
@@ -222,6 +222,10 @@ async function exchange(env: Env, params: Record<string, string>): Promise<Token
   const t = (await res.json()) as TokenResponse;
   if (!res.ok || t.error || !t.access_token) throw new HttpError(400, t.error_description ?? t.error ?? 'Token exchange failed');
   return t;
+}
+
+function endSession(env: Env, id: string): Promise<unknown> {
+  return env.DB.prepare(`DELETE FROM sessions WHERE id = ?`).bind(id).run();
 }
 
 function sealTokens(env: Env, t: TokenResponse): Promise<string> {
