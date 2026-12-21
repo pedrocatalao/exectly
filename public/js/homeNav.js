@@ -39,33 +39,49 @@ export function buildNavPane(page) {
   const drawNav = (animate = false) => {
     drawToggles(); // the forks count follows the organization
     notifyLink.href = page.sel.org ? `/notify?org=${encodeURIComponent(page.sel.org)}` : '/notify';
-    orgList.replaceChildren(
-      link({ org: null, repo: null, wf: null }, null, `nav-item${page.sel.org ? '' : ' on'}`, icon('all'), h('span', { class: 'label' }, 'All')),
-      ...state.me.accounts.map((a) => link({ org: a.login, repo: null, wf: null }, null, `nav-item${page.sel.org === a.login ? ' on' : ''}`, avatar(a.avatar_url), h('span', { class: 'label', title: a.login }, a.login))),
+    // A row drawn the same as the one shown is kept as it is: replacing the row under the pointer
+    // drops its hover, so it would blink on every refresh.
+    const keyed = (list, key, el) => {
+      el.dataset.key = key;
+      const shown = [...list.children].find((c) => c.dataset.key === key);
+      return shown && shown.outerHTML === el.outerHTML ? shown : el;
+    };
+    syncRows(
+      orgList,
+      [
+        keyed(orgList, 'all', link({ org: null, repo: null, wf: null }, null, `nav-item${page.sel.org ? '' : ' on'}`, icon('all'), h('span', { class: 'label' }, 'All'))),
+        ...state.me.accounts.map((a) => keyed(orgList, String(a.id), link({ org: a.login, repo: null, wf: null }, null, `nav-item${page.sel.org === a.login ? ' on' : ''}`, avatar(a.avatar_url), h('span', { class: 'label', title: a.login }, a.login)))),
+      ],
+      false,
     );
     if (search.value !== page.sel.q) search.value = page.sel.q;
     const repos = inOrg().filter(hasWorkflows);
-    const keyed = (key, el) => ((el.dataset.key = key), el);
     // Keyed, so a filter or another organization slides the list like the workflows and runs.
     syncRows(
       repoList,
       [
-        keyed('all', link({ repo: null, wf: null }, 'wfs', `nav-item${page.sel.repo ? '' : ' on'}`, h('span', { class: 'label' }, 'All repositories'))),
+        keyed(repoList, 'all', link({ repo: null, wf: null }, 'wfs', `nav-item${page.sel.repo ? '' : ' on'}`, h('span', { class: 'label' }, 'All repositories'))),
         ...repos.map((r) =>
           keyed(
+            repoList,
             String(r.id),
             link({ repo: r.id, wf: null }, 'wfs', `nav-item${page.sel.repo === r.id ? ' on' : ''}`, h('span', { class: 'label repo-name', title: r.full_name }, h('span', { class: 'owner' }, `${r.owner}/`), r.name)),
           ),
         ),
         ...(!repos.length
-          ? [keyed('empty', h('p', { class: 'muted small pane-empty' }, progress.busy ? 'Looking for workflows…' : allInOrg().length ? 'No repositories with workflows here.' : 'No repositories here yet.'))]
+          ? [keyed(repoList, 'empty', h('p', { class: 'muted small pane-empty' }, progress.busy ? 'Looking for workflows…' : allInOrg().length ? 'No repositories with workflows here.' : 'No repositories here yet.'))]
           : []),
       ],
       animate,
     );
   };
   // Forks in the organization picked, shown or not.
-  const drawToggles = () => toggles.replaceChildren(...repoFilterToggles(page.filters, page.onToggle, { forks: allInOrg().filter((r) => r.fork).length }));
+  // Kept as they are when nothing about them changed, like the rows above (a hovered chip would blink).
+  const drawToggles = () => {
+    const chips = repoFilterToggles(page.filters, page.onToggle, { forks: allInOrg().filter((r) => r.fork).length });
+    const html = (els) => els.map((el) => el.outerHTML).join('');
+    if (html(chips) !== html([...toggles.children])) toggles.replaceChildren(...chips);
+  };
 
   Object.assign(page, { navPane, searchBox, drawNav, drawToggles });
 }
