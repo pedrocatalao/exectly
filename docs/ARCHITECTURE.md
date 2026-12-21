@@ -1,0 +1,100 @@
+# How Exectly works
+
+What's behind the [README](../README.md): how a schedule goes out on the minute, who can see and change what, how the page stays live, what fits in Cloudflare's free plan, and where the code is.
+
+## The parts
+
+
+```
+Clock Durable Object: alarm at the next due run (backed up by a * * * * * cron)
+  └─ tick ── D1: schedules due now? ──► GitHub App installation token
+                                                 └─ POST /repos/{o}/{r}/actions/workflows/{id}/dispatches
+GitHub ── workflow_run webhook ──► Worker ── D1: run status/conclusion; a chain's next step
+                                      ├─ Slack / Google Chat, for schedules that post there
+                                      └─ Durable Object (one per account) ──► open tabs, over WebSocket
+Browser ── UI + JSON API ──► Worker ── GitHub (what can this user see?)
+```
+
+- **On the minute:** Cloudflare starts a Worker's `* * * * *` cron at a fixed second of its own choosing (about 21 seconds past the minute for exectly.at), so dispatching from the cron alone made every run about 20 seconds late. A single Durable Object, the Clock, keeps an alarm set for the next due schedule instead. Alarms fire within milliseconds of their time, so a run due at 09:00 is dispatched at 09:00:00. The cron still runs every minute: it dispatches anything the alarm missed and re-arms it.
+- **A GitHub App** with Actions, Contents, Workflows and Pull requests read & write, installed on the accounts and repos you pick. The Worker signs a JWT with the App's private key and swaps it for a short-lived installation token for each dispatch. Nobody pastes a token anywhere.
+- **Organizations are GitHub's.** An organization in Exectly is the GitHub account (org or user) the App is installed on, under the same name. Access is checked against GitHub when you sign in, and every minute while an Exectly page is open; changes show up on the page without a reload:
+  - If you can read a repo on GitHub, you see its schedules and runs.
+  - If you can push to it, you can create, edit, pause or delete them.
+  - People who leave the org on GitHub lose access here too.
+- **Sign-in uses the App's user authorization.** The user token is kept encrypted (AES-GCM) in the session row. It is used to ask GitHub what you can access, for changes to workflow files, and when you start a run by hand (**Run now**). Those commits, pull requests and runs are yours, and GitHub applies your rights and the branch's rules. Scheduled dispatches never use it: they go out as the App.
+- **Telling runs apart on GitHub:** every run Exectly starts is a `workflow_dispatch`, which GitHub lists as "Manually run by …". Scheduled runs show **exectly-at[bot]** (your App's bot); runs someone started by hand from Exectly show that person, like runs started on GitHub itself.
+- **Run results:** each dispatch records how late it was. When the run finishes, the `workflow_run` webhook adds success or failure, duration and a link.
+- **One page:** the figures on top (runs, success rate, what's up next, Exectly's delay against GitHub's own cron), then three panes: your organizations and repos, their workflows (all, scheduled or chained, or by tag), and Activity, every recent run of what's selected, whatever started it. Under Activity, a workflow's jobs, a run's progress job by job, or a chain's steps. Workflows and runs are live from GitHub (cached 30 seconds per repo). From there you can run any workflow once (**Run now**), schedule it, chain it, or turn its GitHub `on: schedule` into an Exectly schedule. A schedule, a chain and the notification channels open in a window over the page, with their own address.
+- **Chains:** a workflow (the trigger) and what runs after it, up to 10 steps in all. Each step runs when the one before it succeeds, fails, or either way, so a run follows one path. A chain starts when its trigger's run finishes in its own repo (optionally also runs from forks' pull requests), or from **Run now**. Its steps go out as the App. A run can be cancelled; one still going after 3 days is given up.
+- **Notifications:** each account keeps its Slack and Google Chat channels (incoming webhooks, stored encrypted). A schedule picks its channels and what it posts: started, succeeded, failed. A dispatch GitHub refuses is posted as failed, with GitHub's reason. A webhook GitHub delivers twice posts once.
+- **Live updates:** GitHub's `workflow_run` webhooks (queued, running, finished) are passed on to open Exectly tabs over a WebSocket, so a run's status changes on screen a second or two after GitHub reports it. One Durable Object per GitHub account holds the connections and sends each change only to people who can see that repo; connections re-check access every 30 minutes. While connected, the page still asks GitHub once a minute for active runs, in case a webhook went missing. Without a connection (or locally, where webhooks can't arrive) it asks every 3 seconds while a run is queued or just started, then every 10 seconds.
+- **Workflow file changes:** **Run now** and **Schedule** need `workflow_dispatch`; on a workflow that lacks it, they ask to add it first (only the first time), then carry on. Exectly can also remove a workflow's GitHub `schedule:` once Exectly runs it. Every change shows the diff first; you pick a commit to the default branch or a pull request (protected branches always get a pull request). Only the `on:` block changes; comments and formatting elsewhere stay byte for byte.
+- **Time zones:** schedules run in the IANA time zone you pick. If a run falls in the hour skipped by a daylight-saving change, it moves forward to the next valid time. If it falls in the repeated hour, it runs once.
+- **Missed ticks aren't replayed.** If the Worker was down, a late schedule runs once, then continues normally.
+- **Schedules belong to the org, not to a person.** Each one is attached to the GitHub account's permanent id and the repo; who created it is only recorded. People can leave and the App can be reinstalled (which gives it a new installation id), and the schedules stay put.
+- **Auto-pause:** after 10 dispatch failures in a row, or when the App is uninstalled or suspended, the schedule pauses and says why. Reinstalling or unsuspending resumes what that pause stopped. Schedules someone paused by hand stay paused.
+- **Old data is deleted** every hour: runs after 30 days, people who haven't signed in for a year, and an account's schedules, chains and channels 30 days after the App is uninstalled from it (reinstalling before then keeps them). Anyone can delete their own: their name in the top bar opens **Delete my data**. `public/privacy.html` says the same; `src/retention.ts` does it.
+
+Only workflows with `on: workflow_dispatch` on their default branch can be scheduled. `workflow_call` can't be triggered from outside GitHub.
+
+## Free-tier budget
+
+These are Cloudflare Workers Free limits, checked against Cloudflare's docs in December 2026:
+
+| Limit | Free plan | How Exectly uses it |
+|---|---|---|
+| Requests | 100,000 / day | 1,440 ticks, plus UI traffic, plus webhooks |
+| CPU per invocation | 10 ms | Signing, HMAC and AES all run natively in WebCrypto. Workflow YAML is parsed once per file version and cached. |
+| Subrequests per invocation | 50 | Each tick dispatches up to **20** schedules (`MAX_DISPATCHES_PER_TICK`). That's at most 20 token fetches plus 20 dispatches. Anything beyond waits for the next minute. |
+| D1 queries per invocation | 50 | Each tick uses 1 select, then 1 claim and 1 insert per schedule: 41 at most |
+| D1 rows read / written | 5M / 100k per day | Each dispatch writes about 3–5 rows (claim, run, trigger, indexes). That's roughly 20k+ dispatches a day before you hit the write cap. |
+| Cron triggers | 5 per account | Uses 1 |
+| Durable Objects requests | 100,000 / day | One per minute that has a due schedule (the Clock's alarm, 1,440 a day at most), one per `workflow_run` webhook (about 3 per run), one per connection, and a keep-alive per open tab each minute (1,440 a day for a tab open all day). Tabs hidden for 5 minutes disconnect. Between events connections hibernate, which costs no duration. |
+
+In practice that covers hundreds of schedules, including a few that run every minute. Each tick holds at most 20 dispatches. If many schedules land on the same minute (for example 50 at `0 * * * *`), the rest go out a minute or two later.
+
+`workflow_run` webhooks arrive for **every** run in the installed repos, not only the ones Exectly started. Each costs one Worker request and an indexed lookup that writes nothing. Install the App only on the repos you schedule.
+
+## Tests
+
+The tests use Node's built-in test runner, which runs TypeScript directly. Most call the Worker itself (its `fetch`, or the tick) against a real SQLite database built from `migrations/`, with GitHub and the chat webhooks faked (`test/support/harness.ts`):
+
+- dispatching: due schedules go out once each, as the App; refusals are recorded and posted; bad crons and ten failures pause;
+- webhooks: signatures, installs and uninstalls pausing and resuming schedules, finished runs updating records and posting once;
+- sign-in: the state check, sessions, signing out, deleting one's data;
+- the API and access: only repos GitHub lists for the person, push access to change anything, no cross-site changes.
+
+Plus cron parsing and time zones (including DST), `workflow_dispatch` inputs from YAML, workflow file edits, chains, RS256 signing, and the security headers. `npm run typecheck` checks the tests too. GitHub Actions runs both, and bundles the Worker, on every push and pull request (`.github/workflows/ci.yml`).
+
+## Where the code is
+
+```
+wrangler.jsonc            Worker, cron trigger, D1 binding, static assets
+migrations/               D1 schema
+src/index.ts              fetch + scheduled entry points, routing
+src/env.ts                bindings, secrets and limits
+src/dispatcher.ts         the tick: find due schedules, claim, dispatch, record
+src/clock.ts              alarm that runs the tick on the minute
+src/cron.ts               cron parser, next-run in a time zone, descriptions
+src/githubCron.ts         how late GitHub's own cron runs were
+src/github.ts             App JWT, installation tokens, dispatch
+src/auth.ts               sign-in, sessions, token refresh, deleting one's data
+src/access.ts             what a user can see/edit, from GitHub
+src/workflows.ts          find dispatchable workflows and their inputs
+src/workflowEdit.ts       add workflow_dispatch / remove schedule: in a workflow file
+src/chains.ts             chains as plain functions: the next step, checks
+src/chainRunner.ts        chain runs: start, dispatch each step, finish
+src/notify.ts             Slack and Google Chat posts
+src/scheduleLabels.ts     a schedule's tags, and the inputs that tell it apart
+src/webhooks.ts           installation + workflow_run events
+src/live.ts               live updates: one Durable Object per account, WebSockets to open tabs
+src/retention.ts          deleting old data, hourly
+src/headers.ts            security headers (public/_headers has the same)
+src/util.ts               HTTP helpers, encoding, sealing, HMAC
+src/api/                  JSON API for the UI: index.ts routes; one file per area
+public/                   UI: plain HTML/CSS/JS and native ES modules, no build step
+public/app.js             the page's entry point
+public/js/                the page, one module per area (home.js is the main page)
+public/shared/rules.js    limits and rules the Worker and the page share
+test/                     node:test; test/support/ has the harness
+```
