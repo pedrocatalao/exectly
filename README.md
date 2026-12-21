@@ -171,9 +171,7 @@ npm run typecheck
 
 The tests call the Worker against a real SQLite database built from the migrations, with GitHub faked; [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#tests) says what they cover. CI runs them on every push and pull request.
 
-## Not yet
 
-- Fan-out through Cloudflare Queues, for when one minute has more than 20 dispatches. The free plan's Queues allow about 3,300 messages a day.
-- Notifications by email or as a GitHub issue. Slack and Google Chat work today.
-- Handling repo renames and transfers automatically. Today, edit or recreate the schedule.
-- A "catch up missed runs" option per schedule.
+## License
+
+[Functional Source License 1.1, Apache 2.0 future license](LICENSE.md) (FSL-1.1-ALv2). You may use, change and self-host Exectly for anything but a competing product or service, and each version becomes Apache 2.0 two years after its release.
