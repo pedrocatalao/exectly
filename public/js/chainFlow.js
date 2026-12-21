@@ -2,7 +2,7 @@
 
 import { nextStep, runsAfter } from '../shared/rules.js';
 import { chainChildren, chainRunPill, chainRunState, chainTrigger, WHEN_LANE } from './chains.js';
-import { api, h, icon, pill } from './core.js';
+import { api, h, icon, infoTip, pill } from './core.js';
 import { flowHeight, resizablePanel, spanOf } from './flow.js';
 import { rel, when } from './format.js';
 import { FLOW_TONE, ghState } from './status.js';
@@ -182,7 +182,8 @@ export function runPath(steps) {
 
 /**
  * The panel under Activity that shows the chain picked in Workflows: its steps, or the path a run took, with
- * dots to pick another run. `ctx` is the page: what's selected, its chains, and whether it's still showing.
+ * dots to pick another run. A chain edited since its last run shows as it is now, until it runs again.
+ * `ctx` is the page: what's selected, its chains, and whether it's still showing.
  */
 export function chainFlowPanel(ctx) {
   const head = h('div', { class: 'flow-head' });
@@ -190,7 +191,9 @@ export function chainFlowPanel(ctx) {
   const grip = h('div', { class: 'flow-grip', title: 'Drag to resize', 'aria-hidden': 'true' });
   const el = h('div', { class: 'flow-panel chain-flow', hidden: true }, grip, head, body);
   resizablePanel(el, grip, 'flowHeight');
-  let chainShown = null; // { id, a, runId }: what the panel shows; runId null is the latest run
+  // What the panel shows: { id, a, steps, runId, followed }. runId null is the latest run, or the chain itself if
+  // it was edited since; `followed` is a run seen going, which stays once it's done.
+  let chainShown = null;
   let chainTimer = 0;
   let chainSeq = 0;
   const draw = () => {
@@ -202,25 +205,31 @@ export function chainFlowPanel(ctx) {
       chainShown = null;
       return;
     }
-    if (chainShown?.id !== a.id) chainShown = { id: a.id, a, runId: null };
+    const steps = JSON.stringify(a.steps);
+    if (chainShown?.id !== a.id || chainShown.steps !== steps) chainShown = { id: a.id, a, steps, runId: null, followed: null };
     else chainShown.a = a;
     const runs = chainShown.a.runs.filter((r) => r.status !== 'skipped');
-    const run = (chainShown.runId && runs.find((r) => r.id === chainShown.runId)) || runs[0] || null;
+    const last = runs[0] || null;
+    if (last?.status === 'running') chainShown.followed = last.id;
+    // Edited since its last run: this version has no run to show yet.
+    const edited = !!last && !last.latest;
+    const now = edited && last.status !== 'running' && chainShown.followed !== last.id ? null : last;
+    const run = (chainShown.runId && runs.find((r) => r.id === chainShown.runId)) || now;
     const pick = (r) => {
-      chainShown.runId = r.id;
+      chainShown.runId = r?.id ?? null;
+      chainShown.followed = null;
       draw();
     };
+    const dots = runs.slice(0, 8).reverse().map((r) => h('button', { type: 'button', class: `run-dot ${chainRunState(r)[0]}${r === run ? ' picked' : ''}`, title: `${chainRunState(r)[1]} · ${rel(r.started_at)}`, 'aria-label': `Show the run from ${rel(r.started_at)}`, onclick: () => pick(r) }));
+    // The edited chain has a dot of its own, after its runs, to come back to.
+    if (edited && last.status !== 'running') dots.push(h('button', { type: 'button', class: `run-dot unrun${run ? '' : ' picked'}`, title: 'Latest version · not run yet', 'aria-label': 'Show the latest version, not run yet', onclick: () => pick(null) }));
     // replaceChildren would print a false or null as text: only what's there goes in.
     head.replaceChildren(...[
       h('span', { class: 'flow-ttl' }, a.name),
+      last && infoTip(run && !run.latest ? 'Older version' : 'Latest version'),
       run && pill(...chainRunPill(run)),
-      h('span', { class: 'sub' }, run ? [when(run.started_at), ' · ', [run.kind === 'manual' ? `Run now${run.started_by ? ` by ${run.started_by}` : ''}` : `${run.steps[0]?.workflow_name} finished`, run.completed_at && run.completed_at - run.started_at >= 1000 ? `took ${spanOf(run.started_at, run.completed_at, 'completed')}` : ''].filter(Boolean).join(' · ')] : `${chainTrigger(a)} · no runs yet`),
-      runs.length > 1 &&
-        h(
-          'span',
-          { class: 'run-dots flow-runs', 'aria-label': 'Pick a run' },
-          runs.slice(0, 8).reverse().map((r) => h('button', { type: 'button', class: `run-dot ${chainRunState(r)[0]}${r === run ? ' picked' : ''}`, title: `${chainRunState(r)[1]} · ${rel(r.started_at)}`, 'aria-label': `Show the run from ${rel(r.started_at)}`, onclick: () => pick(r) })),
-        ),
+      h('span', { class: 'sub' }, run ? [when(run.started_at), ' · ', [run.kind === 'manual' ? `Run now${run.started_by ? ` by ${run.started_by}` : ''}` : `${run.steps[0]?.workflow_name} finished`, run.completed_at && run.completed_at - run.started_at >= 1000 ? `took ${spanOf(run.started_at, run.completed_at, 'completed')}` : ''].filter(Boolean).join(' · ')] : `${chainTrigger(a)} · ${last ? 'not run since it was edited' : 'no runs yet'}`),
+      dots.length > 1 && h('span', { class: 'run-dots flow-runs', 'aria-label': 'Pick a run' }, dots),
       h('a', { class: 'flow-gh', href: `/chain/${a.id}` }, 'Details'),
     ].filter(Boolean));
     const keepX = body.scrollLeft;
@@ -233,7 +242,7 @@ export function chainFlowPanel(ctx) {
       chainTimer = setTimeout(async () => {
         if (mine !== chainSeq || !ctx.alive() || el.hidden) return;
         try {
-          const { chain } = await api(`/ctx.chains/${a.id}`);
+          const { chain } = await api(`/chains/${a.id}`);
           if (mine !== chainSeq || !ctx.alive()) return;
           const i = ctx.chains.findIndex((x) => x.id === chain.id);
           if (i >= 0) ctx.chains[i] = chain;

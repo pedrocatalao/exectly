@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { type Step, type StepResult, happyPath, nextAction, nextStep, runsAfter, stepsLine, treeProblem } from '../src/chains.ts';
+import { type Step, type StepResult, happyPath, nextAction, nextStep, runsAfter, sameSteps, stepsLine, treeProblem } from '../src/chains.ts';
 
 const step = (repo: string, parent: number | null = null, when: Step['when'] = 'success'): Step => ({
   repo_id: 1, owner: 'assimbly', repo, workflow_id: 1, workflow_path: '.github/workflows/release.yml', workflow_name: 'Release', ref: 'develop', inputs: {}, parent, when,
@@ -61,4 +61,16 @@ test('the line: the success path, and what only runs after a failure', () => {
   assert.deepEqual(happyPath(tree), [0, 1, 2]);
   assert.equal(stepsLine(tree), 'base → runtime → custom-components · +1 if something fails');
   assert.equal(stepsLine([{ repo: 'hub', workflow_name: 'Build', parent: null, when: 'success' }, { repo: 'hub', workflow_name: 'Deploy', parent: 0, when: 'always' }]), 'Build → Deploy');
+});
+
+test('a chain is the same version until what it runs changes', () => {
+  const edit = (change: Partial<Step>) => tree.map((s, i) => (i === 1 ? { ...s, ...change } : s));
+  assert.equal(sameSteps(tree, edit({})), true);
+  assert.equal(sameSteps(tree, edit({ repo: 'renamed', workflow_name: 'Renamed' })), true);
+  assert.equal(sameSteps(edit({ inputs: { a: '1', b: '2' } }), edit({ inputs: { b: '2', a: '1' } })), true);
+  assert.equal(sameSteps(tree, edit({ inputs: { a: '1' } })), false);
+  assert.equal(sameSteps(tree, edit({ ref: 'main' })), false);
+  assert.equal(sameSteps(tree, edit({ workflow_id: 2 })), false);
+  assert.equal(sameSteps(tree, edit({ when: 'always' })), false);
+  assert.equal(sameSteps(tree, tree.slice(0, 3)), false);
 });

@@ -32,6 +32,13 @@ export interface Step {
   when: When;
 }
 
+/** Whether two versions of a chain run the same things in the same order. A renamed repo or workflow is still the same. */
+export function sameSteps(a: Step[], b: Step[]): boolean {
+  const key = (steps: Step[]) =>
+    JSON.stringify(steps.map((s) => [s.repo_id, s.workflow_id, s.ref, Object.entries(s.inputs ?? {}).sort(([x], [y]) => (x < y ? -1 : 1)), s.parent, s.when]));
+  return key(a) === key(b);
+}
+
 /** A step's run so far: whether GitHub took the dispatch, and how the run is doing. */
 export interface StepResult {
   error: string | null;

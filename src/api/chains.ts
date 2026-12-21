@@ -8,7 +8,7 @@ import { HttpError, json } from '../util.ts';
 import { listWorkflows } from '../workflows.ts';
 import { parseJson, validTags } from '../scheduleLabels.ts';
 import { MAX_CHAIN_STEPS, MAX_NAME } from '../../public/shared/rules.js';
-import { type Step, WHENS, type When, seesEveryRepo, stepsLine, treeProblem } from '../chains.ts';
+import { type Step, WHENS, type When, sameSteps, seesEveryRepo, stepsLine, treeProblem } from '../chains.ts';
 import { type ChainRow, cancelChainRun, parseSteps, runChainNow as startRunNow } from '../chainRunner.ts';
 import { accountIds, readBody } from './http.ts';
 import { validInputs, validRef } from './schedules.ts';
@@ -33,6 +33,8 @@ interface ChainRunRow {
   status: string;
   error: string | null;
   completed_at: number | null;
+  /** The chain's steps now; the run's own are the ones it started with. */
+  chain_steps_json: string;
 }
 
 interface ChainStepRow {
@@ -58,6 +60,8 @@ function runApi(r: ChainRunRow, steps: ChainStepRow[]) {
     status: r.status,
     error: r.error,
     completed_at: r.completed_at,
+    // Whether the chain still has the steps this run started with.
+    latest: sameSteps(plan, parseSteps(r.chain_steps_json)),
     // Every planned step, with its run if it got one; the others were skipped (or are still to come).
     steps: plan.map((p, i) => {
       const st = steps.find((x) => x.run_id === r.id && x.step === i);
@@ -99,7 +103,7 @@ function chainApi(a: ChainRow, access: Access, runs: ReturnType<typeof runApi>[]
 async function chainRuns(env: Env, ids: number[], per: number) {
   if (!ids.length) return new Map<number, ReturnType<typeof runApi>[]>();
   const runs = await env.DB.prepare(
-    `SELECT * FROM chain_runs r
+    `SELECT r.*, a.steps_json AS chain_steps_json FROM chain_runs r JOIN chains a ON a.id = r.chain_id
       WHERE r.chain_id IN (SELECT value FROM json_each(?1))
         AND r.id IN (SELECT id FROM chain_runs x WHERE x.chain_id = r.chain_id ORDER BY x.id DESC LIMIT ?2)
       ORDER BY r.id DESC`,
