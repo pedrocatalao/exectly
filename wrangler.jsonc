@@ -49,6 +49,8 @@
 	// Serve the Worker on the domain (Cloudflare creates the DNS record).
 	// Live run updates for open tabs, and the Clock that dispatches on the
 	// minute (both SQLite-backed, so they run on the free plan).
+	// The usage warning's email (src/usage.ts), to an address verified in Email Routing (ALERT_EMAIL_TO).
+	"send_email": [{ "name": "ALERT_EMAIL" }],
 	"durable_objects": {
 		"bindings": [
 			{ "name": "LIVE", "class_name": "LiveHub" },

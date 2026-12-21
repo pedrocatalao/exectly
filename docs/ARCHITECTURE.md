@@ -32,7 +32,7 @@ Browser ── UI + JSON API ──► Worker ── GitHub (what can this user 
 - **Time zones:** schedules run in the IANA time zone you pick. If a run falls in the hour skipped by a daylight-saving change, it moves forward to the next valid time. If it falls in the repeated hour, it runs once.
 - **Missed ticks aren't replayed.** If the Worker was down, a late schedule runs once, then continues normally.
 - **Schedules belong to the org, not to a person.** Each one is attached to the GitHub account's permanent id and the repo; who created it is only recorded. People can leave and the App can be reinstalled (which gives it a new installation id), and the schedules stay put.
-- **Auto-pause:** after 10 dispatch failures in a row, or when the App is uninstalled or suspended, the schedule pauses and says why. Reinstalling or unsuspending resumes what that pause stopped. Schedules someone paused by hand stay paused.
+- **Auto-pause:** after 10 dispatch failures in a row, or when the App is uninstalled or suspended, the schedule pauses and says why. Failures that only say GitHub is unavailable (no answer, a 5xx, a rate limit) are recorded but don't count (`runs.transient`, migration 0009), so a GitHub outage doesn't switch schedules off. Reinstalling or unsuspending resumes what that pause stopped. Schedules someone paused by hand stay paused.
 - **Old data is deleted** every hour: runs after 30 days, people who haven't signed in for a year, and an account's schedules, chains and channels 30 days after the App is uninstalled from it (reinstalling before then keeps them). Anyone can delete their own: their name in the top bar opens **Delete my data**. `public/privacy.html` says the same; `src/retention.ts` does it.
 
 Only workflows with `on: workflow_dispatch` on their default branch can be scheduled. `workflow_call` can't be triggered from outside GitHub.
@@ -45,13 +45,15 @@ These are Cloudflare Workers Free limits, checked against Cloudflare's docs in D
 |---|---|---|
 | Requests | 100,000 / day | 1,440 ticks, plus UI traffic, plus webhooks |
 | CPU per invocation | 10 ms | Signing, HMAC and AES all run natively in WebCrypto. Workflow YAML is parsed once per file version and cached. |
-| Subrequests per invocation | 50 | Each tick dispatches up to **20** schedules (`MAX_DISPATCHES_PER_TICK`). That's at most 20 token fetches plus 20 dispatches. Anything beyond waits for the next minute. |
+| Subrequests per invocation | 50 | Each tick dispatches up to **20** schedules (`MAX_DISPATCHES_PER_TICK`). That's at most 20 token fetches plus 20 dispatches. Anything beyond waits for the next tick. |
 | D1 queries per invocation | 50 | Each tick uses 1 select, then 1 claim and 1 insert per schedule: 41 at most |
 | D1 rows read / written | 5M / 100k per day | Each dispatch writes about 3–5 rows (claim, run, trigger, indexes). That's roughly 20k+ dispatches a day before you hit the write cap. |
 | Cron triggers | 5 per account | Uses 1 |
 | Durable Objects requests | 100,000 / day | One per minute that has a due schedule (the Clock's alarm, 1,440 a day at most), one per `workflow_run` webhook (about 3 per run), one per connection, and a keep-alive per open tab each minute (1,440 a day for a tab open all day). Tabs hidden for 5 minutes disconnect. Between events connections hibernate, which costs no duration. |
 
-In practice that covers hundreds of schedules, including a few that run every minute. Each tick holds at most 20 dispatches. If many schedules land on the same minute (for example 50 at `0 * * * *`), the rest go out a minute or two later.
+In practice that covers hundreds of schedules, including a few that run every minute. Each tick holds at most 20 dispatches. If many schedules land on the same minute (for example 50 at `0 * * * *`), the rest go out in the next ticks, 5 seconds apart while anything is overdue (`OVERDUE_RETRY_MS`). Accounts take turns: each account's most overdue schedule goes first, then each one's second, so one account's crowded minute can't make another's runs late.
+
+A warning comes by email when any of these daily limits reaches 70%: Worker requests, Durable Object requests, D1 rows written and D1 rows read (`src/usage.ts`, at 5 past each hour). It reads the usage from Cloudflare's GraphQL Analytics API, warns once a day per limit, and emails instead when it can't read the usage. Cloudflare's docs don't state the Durable Object request limit separately (they say Workers limits apply to Durable Objects too), so the 100,000 it compares against is an assumption.
 
 `workflow_run` webhooks arrive for **every** run in the installed repos, not only the ones Exectly started. Each costs one Worker request and an indexed lookup that writes nothing. Install the App only on the repos you schedule.
 
@@ -89,6 +91,7 @@ src/scheduleLabels.ts     a schedule's tags, and the inputs that tell it apart
 src/webhooks.ts           installation + workflow_run events
 src/live.ts               live updates: one Durable Object per account, WebSockets to open tabs
 src/retention.ts          deleting old data, hourly
+src/usage.ts              the free plan's daily usage, hourly, and the email when it nears a limit
 src/headers.ts            security headers (public/_headers has the same)
 src/util.ts               HTTP helpers, encoding, sealing, HMAC
 src/api/                  JSON API for the UI: index.ts routes; one file per area

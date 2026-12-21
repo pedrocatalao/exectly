@@ -22,13 +22,22 @@ export interface Env {
   GITHUB_WEBHOOK_SECRET: string;
   /** Random string used to seal user tokens at rest and sign the OAuth state. */
   SESSION_SECRET: string;
+
+  // The usage warning (src/usage.ts). Optional: without them it does nothing.
+  /** A Cloudflare API token with Account Analytics: Read. */
+  CF_ANALYTICS_TOKEN?: string;
+  CF_ACCOUNT_ID?: string;
+  /** Where the warning goes: an address verified in Email Routing. */
+  ALERT_EMAIL_TO?: string;
+  /** Sends it (wrangler.jsonc's send_email). */
+  ALERT_EMAIL?: SendEmail;
 }
 
 /**
  * Free plan: 50 subrequests and 50 D1 queries per invocation. A tick spends
  * up to one token fetch plus one dispatch per schedule (≤ 40 subrequests), and
  * one select + one claim + one insert per schedule (≤ 41 queries).
- * Anything beyond this stays due and goes out on the next minute.
+ * Anything beyond this stays due and goes out on the next tick (5 seconds later, see armClock).
  */
 export const MAX_DISPATCHES_PER_TICK = 20;
 

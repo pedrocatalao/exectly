@@ -2,7 +2,7 @@
 
 import { MAX_DISPATCHES_PER_TICK, type Env } from './env.ts';
 import { CronError, nextRun, parseCron } from './cron.ts';
-import { type DispatchResult, GitHubError, dispatchWorkflow, installationToken } from './github.ts';
+import { type DispatchResult, GitHubError, dispatchWorkflow, installationToken, isTransient } from './github.ts';
 import { notifySchedules } from './notify.ts';
 
 export interface ScheduleRow {
@@ -39,11 +39,15 @@ export type Dispatchable = ScheduleRow & { installation_id: number | null };
 export async function runTick(env: Env, scheduledTime: number): Promise<void> {
   const now = Math.max(scheduledTime, Date.now());
 
+  // Turns between accounts: each account's most overdue schedule goes first, then each one's second, and
+  // so on, so one account's backlog can't make another's runs late. What doesn't fit goes next tick.
   const due = await env.DB.prepare(
-    `SELECT s.*, a.installation_id
-       FROM schedules s JOIN accounts a ON a.id = s.account_id
-      WHERE s.enabled = 1 AND s.next_run_at <= ?
-      ORDER BY s.next_run_at LIMIT ?`,
+    `SELECT * FROM (
+       SELECT s.*, a.installation_id, ROW_NUMBER() OVER (PARTITION BY s.account_id ORDER BY s.next_run_at, s.id) AS turn
+         FROM schedules s JOIN accounts a ON a.id = s.account_id
+        WHERE s.enabled = 1 AND s.next_run_at <= ?
+     )
+     ORDER BY turn, next_run_at, id LIMIT ?`,
   )
     .bind(now, MAX_DISPATCHES_PER_TICK)
     .all<Dispatchable>();
@@ -134,15 +138,19 @@ export async function announceRefused(env: Env, entries: { schedule: ScheduleRow
   }
 }
 
+/** What a dispatch came to: GitHub's answer, when it went out, and whether a failure was transient (see isTransient). */
+export type Dispatched = DispatchResult & { dispatchedAt: number; transient: boolean };
+
 /**
  * Dispatch a schedule's workflow. Without `userToken` it goes out as the App
  * (GitHub shows exectly-at[bot]); "Run now" passes the person's own token so
  * GitHub shows who started it.
  */
-export async function dispatchSchedule(env: Env, s: Dispatchable, userToken?: string): Promise<DispatchResult & { dispatchedAt: number }> {
-  if (userToken) return { ...(await dispatchWorkflow(userToken, s.owner, s.repo, s.workflow_id, s.ref, parseInputs(s.inputs_json))), dispatchedAt: Date.now() };
+export async function dispatchSchedule(env: Env, s: Dispatchable, userToken?: string): Promise<Dispatched> {
+  const sent = (r: DispatchResult, dispatchedAt: number): Dispatched => ({ ...r, dispatchedAt, transient: isTransient(r.status, r.error) });
+  if (userToken) return sent(await dispatchWorkflow(userToken, s.owner, s.repo, s.workflow_id, s.ref, parseInputs(s.inputs_json)), Date.now());
   if (s.installation_id === null) {
-    return { status: 0, error: 'The App is not installed on this account', runId: null, htmlUrl: null, dispatchedAt: Date.now() };
+    return { status: 0, error: 'The App is not installed on this account', runId: null, htmlUrl: null, dispatchedAt: Date.now(), transient: false };
   }
   let token: string;
   try {
@@ -150,11 +158,10 @@ export async function dispatchSchedule(env: Env, s: Dispatchable, userToken?: st
   } catch (e) {
     const status = e instanceof GitHubError ? e.status : 0;
     const msg = e instanceof Error ? e.message : String(e);
-    return { status, error: `Could not get an installation token: ${msg}`, runId: null, htmlUrl: null, dispatchedAt: Date.now() };
+    return sent({ status, error: `Could not get an installation token: ${msg}`, runId: null, htmlUrl: null }, Date.now());
   }
   const dispatchedAt = Date.now();
-  const r = await dispatchWorkflow(token, s.owner, s.repo, s.workflow_id, s.ref, parseInputs(s.inputs_json));
-  return { ...r, dispatchedAt };
+  return sent(await dispatchWorkflow(token, s.owner, s.repo, s.workflow_id, s.ref, parseInputs(s.inputs_json)), dispatchedAt);
 }
 
 function parseInputs(json: string): Record<string, string> {
@@ -167,13 +174,13 @@ function parseInputs(json: string): Record<string, string> {
 
 export async function recordRuns(
   env: Env,
-  entries: { schedule: ScheduleRow; kind: 'schedule' | 'manual'; scheduledFor: number; result: DispatchResult & { dispatchedAt: number } }[],
+  entries: { schedule: ScheduleRow; kind: 'schedule' | 'manual'; scheduledFor: number; result: Dispatched }[],
 ): Promise<number[]> {
   const res = await env.DB.batch(
     entries.map((e) =>
       env.DB.prepare(
-        `INSERT INTO runs (schedule_id, kind, scheduled_for, dispatched_at, dispatch_status, error, workflow_run_id, html_url, status)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO runs (schedule_id, kind, scheduled_for, dispatched_at, dispatch_status, error, workflow_run_id, html_url, status, transient)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT DO NOTHING
          RETURNING id`,
       ).bind(
@@ -186,6 +193,7 @@ export async function recordRuns(
         e.result.runId,
         e.result.htmlUrl,
         e.result.error ? null : 'queued',
+        e.result.transient ? 1 : 0,
       ),
     ),
   );

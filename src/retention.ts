@@ -25,6 +25,7 @@ export async function pruneData(env: Env, now: number): Promise<void> {
     env.DB.prepare(`DELETE FROM workflow_cache WHERE cached_at < ?`).bind(now - CACHE_DAYS * DAY),
     env.DB.prepare(`DELETE FROM workflow_jobs WHERE cached_at < ?`).bind(now - CACHE_DAYS * DAY),
     env.DB.prepare(`DELETE FROM run_jobs WHERE cached_at < ?`).bind(now - CACHE_DAYS * DAY),
+    env.DB.prepare(`DELETE FROM usage_warnings WHERE day < ?`).bind(new Date(now - 7 * DAY).toISOString().slice(0, 10)),
     // An uninstalled account's data. Runs, chain runs and notification settings go with their schedules and chains.
     env.DB.prepare(`DELETE FROM chains WHERE account_id IN (${gone})`).bind(uninstalledBefore),
     env.DB.prepare(`DELETE FROM schedules WHERE account_id IN (${gone})`).bind(uninstalledBefore),

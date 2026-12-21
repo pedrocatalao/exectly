@@ -151,6 +151,16 @@ export interface DispatchResult {
 }
 
 /**
+ * Whether a failed call says GitHub (or the network) is having a moment rather than that something is
+ * wrong with the request: no answer (`status` 0), a timeout, a 5xx, or a rate limit. Worth trying again
+ * later; not the schedule's fault.
+ */
+export function isTransient(status: number, error: string | null): boolean {
+  if (!error) return false;
+  return status === 0 || status === 408 || status === 429 || status >= 500 || (status === 403 && /rate limit/i.test(error));
+}
+
+/**
  * The dispatch call asks for this newer API version: under it GitHub answers
  * 200 with { workflow_run_id, run_url, html_url }, and the run id is what lets
  * the workflow_run webhooks update our runs table. Under 2022-11-28 it answers

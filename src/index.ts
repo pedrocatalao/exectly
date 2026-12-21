@@ -3,6 +3,7 @@ import { callback, login, logout } from './auth.ts';
 import { runChains } from './clock.ts';
 import { armClock, runTick } from './dispatcher.ts';
 import { pruneData } from './retention.ts';
+import { checkUsage } from './usage.ts';
 import type { Env } from './env.ts';
 import { GitHubError } from './github.ts';
 import { withSecurityHeaders } from './headers.ts';
@@ -25,7 +26,10 @@ export default {
         try {
           await runTick(env, controller.scheduledTime);
           await runChains(env, controller.scheduledTime);
-          if (new Date(controller.scheduledTime).getUTCMinutes() === 0) await pruneData(env, Date.now());
+          const minute = new Date(controller.scheduledTime).getUTCMinutes();
+          if (minute === 0) await pruneData(env, Date.now());
+          // Off the busy :00, where schedules use most of the minute's 50 subrequests.
+          if (minute === 5) await checkUsage(env, Date.now()).catch((e) => console.error('usage check', e));
         } finally {
           await armClock(env);
         }

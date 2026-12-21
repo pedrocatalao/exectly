@@ -133,3 +133,70 @@ test('the tenth refused dispatch in a row pauses the schedule; one that goes out
   assert.equal(row(recovering).enabled, 1);
   assert.equal(row(recovering).failure_streak, 0);
 });
+
+test('GitHub being down, slow or rate-limited does not count toward the pause; a refusal still does', async (t) => {
+  const w = setup(t);
+  const down = schedule(w, { failure_streak: 9 });
+  const limited = schedule(w, { failure_streak: 9, workflow_id: 56 });
+  const unreachable = schedule(w, { failure_streak: 9, workflow_id: 57 });
+  const refused = schedule(w, { failure_streak: 9, workflow_id: 58 });
+  w.github
+    .on('POST /repos/acme/site/actions/workflows/55/dispatches', () => Response.json({ message: 'Server Error' }, { status: 503 }))
+    .on('POST /repos/acme/site/actions/workflows/56/dispatches', () => Response.json({ message: 'You have exceeded a secondary rate limit.' }, { status: 403 }))
+    .on('POST /repos/acme/site/actions/workflows/57/dispatches', () => {
+      throw new TypeError('Network connection lost.');
+    })
+    .on('POST /repos/acme/site/actions/workflows/58/dispatches', () => Response.json({ message: 'Resource not accessible by integration' }, { status: 403 }));
+
+  await runTick(w.env, NOW);
+
+  const row = (id: number) => w.db.rows<{ enabled: number; failure_streak: number; pause_kind: string | null }>(`SELECT enabled, failure_streak, pause_kind FROM schedules WHERE id = ?`, id)[0];
+  for (const id of [down, limited, unreachable]) assert.deepEqual(row(id), { enabled: 1, failure_streak: 9, pause_kind: null });
+  assert.deepEqual(row(refused), { enabled: 0, failure_streak: 10, pause_kind: 'failures' });
+  // Each failure is still recorded, with GitHub's answer.
+  assert.deepEqual(
+    w.db.rows(`SELECT schedule_id, dispatch_status, transient FROM runs ORDER BY schedule_id`),
+    [
+      { schedule_id: down, dispatch_status: 503, transient: 1 },
+      { schedule_id: limited, dispatch_status: 403, transient: 1 },
+      { schedule_id: unreachable, dispatch_status: 0, transient: 1 },
+      { schedule_id: refused, dispatch_status: 403, transient: 0 },
+    ],
+  );
+});
+
+test('an installation token GitHub can’t give right now does not count toward the pause', async (t) => {
+  const w = setup(t);
+  // Its own installation: tokens are cached per installation for the whole file.
+  account(w, 101, 'other', 901);
+  const id = schedule(w, { account_id: 101, failure_streak: 9 });
+  w.github.on('POST /app/installations/901/access_tokens', () => Response.json({ message: 'Bad Gateway' }, { status: 502 }));
+
+  await runTick(w.env, NOW);
+
+  assert.deepEqual(w.db.rows(`SELECT enabled, failure_streak FROM schedules WHERE id = ?`, id), [{ enabled: 1, failure_streak: 9 }]);
+  assert.deepEqual(w.db.rows(`SELECT dispatch_status, error, transient FROM runs`), [
+    { dispatch_status: 502, error: 'Could not get an installation token: Bad Gateway', transient: 1 },
+  ]);
+});
+
+test('each account with something due gets a turn before any account gets a second', async (t) => {
+  const w = setup(t);
+  account(w, 101, 'beta', 901);
+  account(w, 102, 'gamma', 902);
+  // acme has 25 schedules due, all earlier than the other two accounts' one each.
+  for (let i = 0; i < 25; i++) schedule(w, { workflow_id: 1000 + i, next_run_at: NOW - 60_000 + i });
+  const beta = schedule(w, { account_id: 101, owner: 'beta', next_run_at: NOW - 1000 });
+  const gamma = schedule(w, { account_id: 102, owner: 'gamma', next_run_at: NOW - 500 });
+  let n = 8000;
+  w.github.on('POST /repos/*/site/actions/workflows/*/dispatches', () => Response.json({ workflow_run_id: n++, run_url: '', html_url: '' }));
+
+  await runTick(w.env, NOW);
+
+  const sent = w.db.rows<{ schedule_id: number }>(`SELECT schedule_id FROM runs`).map((r) => r.schedule_id);
+  assert.equal(sent.length, 20);
+  assert.ok(sent.includes(beta) && sent.includes(gamma));
+  // acme's 18 that went are its earliest; the rest wait for the next tick.
+  const acmeSent = w.db.rows<{ workflow_id: number }>(`SELECT s.workflow_id FROM runs r JOIN schedules s ON s.id = r.schedule_id WHERE s.account_id = 100 ORDER BY s.workflow_id`);
+  assert.deepEqual(acmeSent.map((r) => r.workflow_id), Array.from({ length: 18 }, (_, i) => 1000 + i));
+});

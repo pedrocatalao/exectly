@@ -15,7 +15,7 @@ You host it on your own Cloudflare account, as your own GitHub App.
 - **Run now** for any workflow, with its inputs as a form.
 - **Workflow file fixes:** it adds `workflow_dispatch` where it's missing, and removes a GitHub `schedule:` once Exectly runs it, as a commit or a pull request, diff shown first.
 - **GitHub decides who sees what:** read a repo on GitHub and you see its schedules; push to it and you can change them.
-- **Auto-pause** after 10 failed dispatches in a row, or when the App is uninstalled or suspended (reinstalling or unsuspending resumes those).
+- **Auto-pause** after GitHub refuses 10 dispatches in a row (GitHub being down or rate-limiting doesn't count), or when the App is uninstalled or suspended (reinstalling or unsuspending resumes those).
 - **Old data is deleted:** runs after 30 days, and anyone can delete their own.
 
 Scheduled runs show on GitHub as started by your App's bot (e.g. **exectly-at[bot]**); runs started with **Run now** show the person who clicked it. Only workflows with `on: workflow_dispatch` on their default branch can be scheduled. It fits in Cloudflare's free plan with room for hundreds of schedules; GitHub sends a webhook for every run in the repos you install the App on, so install it only on the repos you schedule.
@@ -111,6 +111,14 @@ openssl rand -base64 32 | npx wrangler secret put SESSION_SECRET
 The `.pem` can stay in the PKCS#1 format GitHub gives you, because the Worker converts it. Delete the downloaded file once it's stored.
 
 Changing `SESSION_SECRET` signs everyone out.
+
+Optional: an email when the free plan's daily usage reaches 70% of a limit (it checks once an hour). The address must be verified in Cloudflare's Email Routing, on the domain the Worker sends from (`alerts@exectly.at` in `src/usage.ts`). The token is a Cloudflare API token with only **Account Analytics: Read**:
+
+```bash
+npx wrangler secret put CF_ANALYTICS_TOKEN
+npx wrangler secret put CF_ACCOUNT_ID
+npx wrangler secret put ALERT_EMAIL_TO
+```
 
 ### 5. Deploy
 

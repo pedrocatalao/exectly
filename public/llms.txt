@@ -29,7 +29,7 @@ Other common reasons a GitHub Actions cron doesn't fire, which Exectly.at does n
 - Run history with how late each dispatch was, the result and a link to the GitHub run
 - Run any `workflow_dispatch` workflow now, with inputs
 - Access follows GitHub: read access shows a repo's schedules, push access allows changing them
-- Schedules pause with a reason after 10 failed dispatches in a row, or when the App is uninstalled
+- Schedules pause with a reason after GitHub refuses 10 dispatches in a row (outages and rate limits don't count), or when the App is uninstalled
 
 ## Links
 
