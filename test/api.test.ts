@@ -225,10 +225,20 @@ test('a chain’s channels are saved, must be its account’s, and lock for peop
   const renamed = await w.request(`/api/chains/${chain.id}`, { method: 'PATCH', cookie: w.cookie, json: { name: 'Renamed' } });
   assert.deepEqual(((await renamed.json()) as { chain: { notify: unknown } }).chain.notify, notify);
 
+  // Taking the last channel off saves none; putting it back works too.
+  const emptied = await w.request(`/api/chains/${chain.id}`, { method: 'PATCH', cookie: w.cookie, json: { name: 'Release', steps, tags: [], trigger_outside: false, notify: [] } });
+  assert.equal(emptied.status, 200);
+  assert.deepEqual(((await (await w.request(`/api/chains/${chain.id}`, { cookie: w.cookie })).json()) as { chain: { notify: unknown } }).chain.notify, []);
+  assert.deepEqual(w.db.rows(`SELECT * FROM chain_notify`), []);
+  await w.request(`/api/chains/${chain.id}`, { method: 'PATCH', cookie: w.cookie, json: { notify } });
+
   const listed = async () => ((await (await w.request('/api/destinations', { cookie: w.cookie })).json()) as { destinations: { id: number; chains: number; can_change: boolean }[] }).destinations.find((d) => d.id === mine)!;
   assert.deepEqual([(await listed()).chains, (await listed()).can_change], [1, true]);
   // Now one of its steps is in a repo this person can only read.
   w.db.db.prepare(`UPDATE chains SET steps_json = json_set(steps_json, '$[1].repo_id', 10)`).run();
   assert.equal((await listed()).can_change, false);
   assert.equal((await w.request(`/api/destinations/${mine}`, { method: 'DELETE', cookie: w.cookie })).status, 403);
+  w.db.db.prepare(`UPDATE chains SET steps_json = json_set(steps_json, '$[1].repo_id', 11)`).run();
+  assert.equal((await w.request(`/api/destinations/${mine}`, { method: 'DELETE', cookie: w.cookie })).status, 200);
+  assert.deepEqual(w.db.rows(`SELECT * FROM chain_notify`), []);
 });
