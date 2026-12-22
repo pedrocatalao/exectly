@@ -244,7 +244,7 @@ export function notifyPicker(accountId, initial = [], onChange = null) {
             h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: events.has(ev), onchange: (e) => (e.target.checked ? events.add(ev) : events.delete(ev), tell()) }), label),
           ),
         ),
-        h('button', { class: 'btn icon-btn', type: 'button', 'aria-label': `Stop posting to ${d.name}`, title: 'Remove', onclick: () => (picks.delete(destId), draw()) }, icon('close', 'glyph')),
+        h('button', { class: 'btn icon-btn', type: 'button', 'aria-label': `Stop posting to ${d.name}`, title: 'Remove', onclick: () => (picks.delete(destId), draw()) }, icon('trash', 'glyph')),
       );
     });
     const rest = (all || []).filter((d) => !picks.has(d.id));
