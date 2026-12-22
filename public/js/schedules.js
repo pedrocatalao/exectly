@@ -385,7 +385,7 @@ export function scheduleView(s, runs, github, dialog) {
         ),
         h('h1', {}, s.workflow_name),
         h('div', { class: 'muted' }, h('code', {}, s.workflow_path), ' on ', h('code', {}, s.ref)),
-        scheduleLabel(s, (t) => h('a', { class: 'stag', href: homeHref({ org: s.account, tag: t }), title: `Show the schedules tagged “${t}”` }, t)),
+        scheduleLabel(s, (t) => h('a', { class: 'stag', href: homeHref({ org: s.account, tag: t }), title: `Show what’s tagged “${t}”` }, t)),
       ),
       actions,
     ),

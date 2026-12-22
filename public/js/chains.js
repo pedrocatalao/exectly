@@ -79,7 +79,7 @@ export function chainGear(a) {
 
 /** A chain on its trigger's row, like a schedule there: its name (what follows, on hover) and how it
  * last went. A click shows its flow under the list; the gear opens it. */
-export function chainCell(a) {
+export function chainCell(a, tagLink = (t) => h('span', { class: 'stag' }, t)) {
   const last = a.runs[0];
   const then = a.steps.filter((st, i) => i > 0 && st.parent === 0).map((st) => (st.when === 'failure' ? `${st.workflow_name} if it fails` : st.when === 'always' ? `${st.workflow_name} either way` : st.workflow_name));
   const more = a.steps.length - 1 - then.length;
@@ -92,7 +92,7 @@ export function chainCell(a) {
       icon('chain', 'bullet'),
       h('span', { class: 'sched-link', title: `${a.name}: then ${then.join(', ')}${more > 0 ? ` and ${more} more` : ''}. Click to see its flow.` }, a.name),
       h('span', { class: 'sub' }, !a.enabled ? a.paused_reason || 'paused' : last ? [chainRunState(last)[1].split(':')[0], ' ', when(last.started_at)] : 'never run'),
-      a.tags.length > 0 && h('span', { class: 'sched-tags' }, a.tags.map((t) => h('span', { class: 'stag' }, t))),
+      a.tags.length > 0 && h('span', { class: 'sched-tags' }, a.tags.map((t) => tagLink(t))),
     ),
   );
 }
@@ -245,7 +245,7 @@ function chainView(a, dialog, runsBox) {
         h('div', { class: 'crumbs' }, h('a', { href: homeHref({ org: a.account, show: 'chained' }) }, a.account), ' / chains'),
         h('h1', {}, a.name),
         h('div', { class: 'muted' }, a.steps_line),
-        a.tags.length > 0 && h('span', { class: 'sched-tags' }, a.tags.map((t) => h('span', { class: 'stag' }, t))),
+        a.tags.length > 0 && h('span', { class: 'sched-tags' }, a.tags.map((t) => h('a', { class: 'stag', href: homeHref({ org: a.account, tag: t }), title: `Show what’s tagged “${t}”` }, t))),
       ),
       actions,
     ),
