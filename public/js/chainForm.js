@@ -178,12 +178,22 @@ function workflowPicker({ repos, sameAs, usedAt, onPick, trigger = () => false }
   };
 }
 
+/** The inputs to carry from one workflow to the one that replaces it: those set to something else than
+ * their default, where the new workflow has an input of that name that can hold the value. */
+function keptInputs(from, values, to) {
+  const fits = (spec, v) => (spec.type === 'boolean' ? v === 'true' || v === 'false' : spec.type === 'choice' ? spec.options.includes(v) : spec.type !== 'number' || !Number.isNaN(Number(v)));
+  const usual = (spec) => String(spec?.default ?? (spec?.type === 'boolean' ? 'false' : ''));
+  return Object.fromEntries(Object.entries(values).filter(([name, v]) => to?.[name] && v !== usual(from?.[name]) && fits(to[name], v)));
+}
+
 /**
  * The chain's form, filling its modal without scrolling: the name and tags on
  * top, then the flow (scaled down to fit) and the picked step's editor (its
  * workflow, branch, inputs, and when it runs), half the room each. Clicking
- * a box picks the step to edit; a (+) beside one adds a step after it. Steps
- * are sent as a list, each after the one it follows, naming it.
+ * a box picks the step to edit; a (+) beside one adds a step after it, or
+ * connects a loose one. Removing a step, or cutting a line, leaves what came
+ * after it loose: it can't be saved until it's connected or removed. Steps are
+ * sent as a list, each after the one it follows, naming it.
  *
  * @param {{ chain?: any, account?: any, prefill?: { repoId?: number, workflowId?: number }, onCancel?: () => void }} [opts]
  */
@@ -200,52 +210,104 @@ export function chainForm({ chain, account, prefill = {}, onCancel } = {}) {
 
   const graphBox = h('div', { class: 'chain-edit-graph' });
   const editorBox = h('div', { class: 'chain-editor' });
+  // Every step, connected or not. A connected one has the step it follows as its `parent`; a loose one (its
+  // step before was removed, or its line cut) has none, and is drawn beside `near`, still with what follows it.
+  let nodes = [];
   let root = null;
   let selected = null;
   const order = { success: 0, failure: 1, always: 2 };
-  /** The steps in the order they're sent: each one after the one it follows. */
-  const all = () => {
+  const kidsOf = (n) => nodes.filter((k) => k.parent === n);
+  const looseOnes = () => nodes.filter((n) => n !== root && !n.parent);
+  const topOf = (n) => (n.parent ? topOf(n.parent) : n);
+  const walk = (from, next) => {
     const out = [];
-    const walk = (n) => {
+    const visit = (n) => {
       out.push(n);
-      for (const c of [...n.kids].sort((x, y) => order[x.when] - order[y.when])) walk(c);
+      for (const c of next(n).sort((x, y) => order[x.when] - order[y.when])) visit(c);
     };
-    if (root) walk(root);
+    if (from) visit(from);
     return out;
   };
+  /** The connected steps, in the order they're sent: each one after the one it follows. */
+  const all = () => walk(root, kidsOf);
+  /** All the steps as they're drawn: a loose one comes after the step it's beside. */
+  const drawn = () => walk(root, (n) => [...kidsOf(n), ...looseOnes().filter((k) => k.near === n)]);
   /** What can still follow a step: one next step per result, or one either way. */
   const freeAfter = (n) => {
-    const taken = n.kids.map((k) => k.when);
+    const taken = kidsOf(n).map((k) => k.when);
     if (taken.includes('always')) return [];
     return taken.length ? ['success', 'failure'].filter((w) => !taken.includes(w)) : ['success', 'failure', 'always'];
   };
+  /** Take a step's line away: it stays where it is, with what follows it. */
+  const cut = (n) => {
+    n.near = n.parent;
+    n.parent = null;
+  };
+  /** Connect a loose step (and what follows it) after another. */
+  const connect = (n, to, when) => {
+    // If that other step is itself in a loose piece drawn beside this one, that piece takes this one's place.
+    const top = topOf(to);
+    if (top !== root) for (let x = top; x; x = x.parent || x.near) if (x === n) top.near = n.near;
+    Object.assign(n, { parent: to, near: null, when });
+  };
+  /** Take one step out. What followed it stays, loose, and moves up beside the step before. */
+  const removeStep = (n) => {
+    const before = n.parent || n.near;
+    const after = kidsOf(n);
+    after.forEach(cut);
+    for (const k of looseOnes()) if (k.near === n) k.near = before;
+    nodes = nodes.filter((x) => x !== n);
+    change(after[0] || before);
+  };
+  const addStep = (parent, when) => {
+    const n = makeNode({}, parent, when);
+    nodes.push(n);
+    return n;
+  };
+  const pickWorkflow = (n) => {
+    change(n);
+    n.picker.box.querySelector('.wf-combo').click();
+  };
   const draw = () => {
-    const list = all();
+    const list = drawn();
+    const chained = all();
     const steps = list.map((n) => {
       const v = n.picker.value;
-      return { workflow_name: v?.w.name || '', repo: v?.repo.name || '', empty: !v, parent: n.parent ? list.indexOf(n.parent) : null, when: n.when };
+      return { workflow_name: v?.w.name || '', repo: v?.repo.name || '', empty: !v, parent: n === root ? null : list.indexOf(n.parent || n.near), when: n.when, cut: n !== root && !n.parent, loose: !chained.includes(n) };
     });
     graphBox.replaceChildren(
       chainFlow(steps, null, {
         selected: list.indexOf(selected),
         onSelect: (i) => select(list[i]),
-        free: (i) => (list.length >= MAX_CHAIN_STEPS ? [] : freeAfter(list[i])),
-        onAdd: (i, when) => {
-          const kid = makeNode({}, list[i], when);
-          list[i].kids.push(kid);
-          select(kid);
-          kid.picker.box.querySelector('.wf-combo').click();
+        free: (i) => freeAfter(list[i]),
+        canAdd: list.length < MAX_CHAIN_STEPS,
+        /** The loose pieces that can follow step i: all but its own. */
+        connectable: (i) =>
+          list.flatMap((n, k) => (steps[k].cut && n !== topOf(list[i]) ? [{ k, name: steps[k].workflow_name || 'Step without a workflow', when: n.when, more: walk(n, kidsOf).length - 1 }] : [])),
+        onAdd: (i, when) => pickWorkflow(addStep(list[i], when)),
+        onConnect: (i, k, when) => (connect(list[k], list[i], when), change(list[k])),
+        // The new step takes the line's condition; the one it was going to follows on success.
+        onInsert: (k) => {
+          const n = addStep(list[k].parent, list[k].when);
+          Object.assign(list[k], { parent: n, when: 'success' });
+          pickWorkflow(n);
         },
+        onCut: (k) => (cut(list[k]), change(list[k])),
       }),
     );
     fit();
-    list.forEach((n, i) => n.number(i));
+    for (const n of list) n.number(chained.indexOf(n));
     if (selected) selected.drawSeg();
     editorBox.replaceChildren(selected ? selected.card : '');
   };
   const select = (n) => {
     selected = n;
     draw();
+  };
+  /** After the steps changed: what the last try to save said may no longer hold. */
+  const change = (n) => {
+    errorBox.textContent = '';
+    select(n);
   };
   /** The flow never scrolls: bigger than its half of the modal, it's drawn smaller. */
   let fitSize = '';
@@ -256,16 +318,22 @@ export function chainForm({ chain, account, prefill = {}, onCancel } = {}) {
     const k = Math.min(1, (graphBox.clientWidth - 2) / g.offsetWidth, (graphBox.clientHeight - 2) / g.offsetHeight);
     g.style.transformOrigin = '0 0';
     g.style.transform = k < 1 ? `scale(${k})` : '';
+    g.style.setProperty('--fit', k); // its menus keep their size
   };
   new ResizeObserver(() => requestAnimationFrame(() => `${graphBox.clientWidth}x${graphBox.clientHeight}` !== fitSize && fit())).observe(graphBox);
 
   const makeNode = (init = {}, parent = null, when = 'success') => {
-    const n = { parent, when, kids: [] };
-    const isTrigger = () => n.parent === null;
+    const n = { parent, near: null, when };
+    const isTrigger = () => !parent; // only the trigger is made without a step before it
     const no = h('span', { class: 'step-no' });
     const seg = h('span', { class: 'seg', role: 'group', 'aria-label': 'Runs when the step before it' });
+    const cond = h('span', { class: 'step-cond' }, h('span', { class: 'sub' }, 'runs when the step before it'), seg);
+    const looseHint = h('span', { class: 'sub' }, 'use a (+) to connect it, or remove it');
+    const disconnect = h('button', { type: 'button', class: 'btn ghost small', title: 'Take its line away; it stays here, with what follows it', onclick: () => (cut(n), change(n)) }, 'Disconnect');
     n.drawSeg = () => {
-      const taken = n.parent ? n.parent.kids.filter((k) => k !== n).map((k) => k.when) : [];
+      cond.hidden = disconnect.hidden = !n.parent;
+      looseHint.hidden = Boolean(n.parent);
+      const taken = n.parent ? kidsOf(n.parent).filter((k) => k !== n).map((k) => k.when) : [];
       seg.replaceChildren(
         ...WHEN_WORDS.map(([k, word]) => {
           // A step has one next step per result: one for success and one for failure, or one either way.
@@ -274,11 +342,7 @@ export function chainForm({ chain, account, prefill = {}, onCancel } = {}) {
         }),
       );
     };
-    const remove = h('button', { type: 'button', class: 'btn ghost small danger', onclick: () => {
-      if (n.kids.length && !confirm('Remove this step and the steps after it?')) return;
-      n.parent.kids.splice(n.parent.kids.indexOf(n), 1);
-      select(n.parent);
-    } }, icon('trash', 'glyph'), 'Remove step');
+    const remove = h('button', { type: 'button', class: 'btn ghost small danger', onclick: () => removeStep(n) }, icon('trash', 'glyph'), 'Remove step');
     const ref = branchPicker(null);
     const refHint = h('small');
     const inputsBox = h('div');
@@ -290,6 +354,7 @@ export function chainForm({ chain, account, prefill = {}, onCancel } = {}) {
       h('label', { class: 'check step-outside', hidden: true }, n.outsideBox, 'Also run when triggered from outside its repo',
         infoTip('For example, pull requests from forks. Off, only runs from this repo start the chain.'));
     const details = h('div', { class: 'step-details', hidden: true }, inputsBox);
+    let shown = null; // the workflow whose inputs are in the form
     const picker = workflowPicker({
       repos: reposOfAccount,
       trigger: isTrigger,
@@ -298,11 +363,18 @@ export function chainForm({ chain, account, prefill = {}, onCancel } = {}) {
         return above ? { path: above.w.path, repoId: above.repo.id, workflowId: above.w.id } : null;
       },
       usedAt: (repoId, workflowId) => {
-        const k = all().findIndex((x) => x !== n && x.picker.value?.repo.id === repoId && x.picker.value?.w.id === workflowId);
-        return k < 0 ? null : k === 0 ? 'trigger' : `step ${k + 1}`;
+        const used = drawn().find((x) => x !== n && x.picker.value?.repo.id === repoId && x.picker.value?.w.id === workflowId);
+        const k = all().indexOf(used);
+        return !used ? null : k < 0 ? 'not connected' : k === 0 ? 'trigger' : `step ${k + 1}`;
       },
       onPick: (repo, w) => {
-        ref.load(repo.id, n.pendingRef ?? '');
+        // Replacing a workflow keeps the branch, if the new one's repo has it, and the inputs that were set, if it takes them.
+        const branch = shown && ref.value;
+        const inputs = n.pendingInputs || (shown ? keptInputs(shown.inputs, collectInputs(inputsBox), w.inputs) : {});
+        shown = w;
+        ref.load(repo.id, n.pendingRef ?? '').then(() => {
+          if (branch && shown === w && !ref.value && [...ref.options].some((o) => o.value === branch)) ref.value = branch;
+        });
         n.pendingRef = null;
         refHint.textContent = isTrigger() ? 'Its runs on this branch start the chain' + (w.dispatchable ? ', and Run now starts it here.' : '.') : '';
         const entries = Object.entries(w.inputs || {});
@@ -310,10 +382,11 @@ export function chainForm({ chain, account, prefill = {}, onCancel } = {}) {
           !w.dispatchable
             ? h('p', { class: 'hint' }, 'It has no workflow_dispatch trigger, so Run now can’t start it: the chain starts only when it finishes.')
             : entries.length
-              ? h('fieldset', {}, h('legend', {}, isTrigger() ? 'Inputs, for Run now' : 'Inputs'), entries.map(([name, spec]) => inputField(name, spec, n.pendingInputs?.[name])))
+              ? h('fieldset', {}, h('legend', {}, isTrigger() ? 'Inputs, for Run now' : 'Inputs'), entries.map(([name, spec]) => inputField(name, spec, inputs[name])))
               : h('p', { class: 'hint' }, 'This workflow takes no inputs.'),
         );
         n.pendingInputs = null;
+        details.replaceChildren(inputsBox); // in place of the note that the last one can't be found
         details.hidden = false;
         branchField.hidden = false;
         if (outsideField) outsideField.hidden = false;
@@ -325,17 +398,18 @@ export function chainForm({ chain, account, prefill = {}, onCancel } = {}) {
       'div',
       { class: 'chain-step-head' },
       no,
-      parent ? h('span', { class: 'step-cond' }, h('span', { class: 'sub' }, 'runs when the step before it'), seg) : h('span', { class: 'sub' }, 'the chain starts when it finishes'),
-      parent && h('span', { class: 'step-tools' }, remove),
+      parent ? [cond, looseHint] : h('span', { class: 'sub' }, 'the chain starts when it finishes'),
+      parent && h('span', { class: 'step-tools' }, disconnect, remove),
     );
     n.card = h('div', { class: 'chain-step' }, head, h('div', { class: 'step-main' }, h('div', { class: 'field' }, h('span', {}, 'Workflow'), picker.box), branchField), outsideField, details);
-    n.number = (i) => (no.textContent = i === 0 ? 'Trigger' : `Step ${i + 1}`);
+    n.number = (i) => (no.textContent = i < 0 ? 'Not connected' : i === 0 ? 'Trigger' : `Step ${i + 1}`);
     n.value = () => {
       const v = picker.value;
       return v && { repo_id: v.repo.id, workflow_id: v.w.id, ref: ref.value, inputs: v.w.dispatchable ? collectInputs(inputsBox) : {}, when: n.when };
     };
     n.reset = () => {
       picker.reset();
+      shown = null;
       details.hidden = true;
       branchField.hidden = true;
       if (outsideField) outsideField.hidden = true;
@@ -359,7 +433,7 @@ export function chainForm({ chain, account, prefill = {}, onCancel } = {}) {
 
   accountSel.addEventListener('change', () => {
     accountId = Number(accountSel.value);
-    for (const n of all()) n.reset();
+    for (const n of nodes) n.reset();
     draw();
   });
 
@@ -370,20 +444,26 @@ export function chainForm({ chain, account, prefill = {}, onCancel } = {}) {
       onsubmit: async (ev) => {
         ev.preventDefault();
         errorBox.textContent = '';
-        const nodes = all();
-        const missing = nodes.find((n) => !n.value());
+        const loose = drawn().find((n) => n !== root && !n.parent);
+        if (loose) {
+          select(loose);
+          errorBox.textContent = `${loose.picker.value?.w.name || 'A step'} isn’t connected: connect it or remove it.`;
+          return;
+        }
+        const chained = all();
+        const missing = chained.find((n) => !n.value());
         if (missing) {
           select(missing);
-          errorBox.textContent = missing === root ? 'Pick the trigger workflow.' : `Pick a workflow for step ${nodes.indexOf(missing) + 1}.`;
+          errorBox.textContent = missing === root ? 'Pick the trigger workflow.' : `Pick a workflow for step ${chained.indexOf(missing) + 1}.`;
           return;
         }
         // A required input left empty in a step that isn't shown: show it, so the browser can point at it.
-        const invalid = nodes.find((n) => n.card.querySelector(':invalid'));
+        const invalid = chained.find((n) => n.card.querySelector(':invalid'));
         if (invalid && invalid !== selected) {
           select(invalid);
           return form.reportValidity();
         }
-        const steps = nodes.map((n) => ({ ...n.value(), parent: n.parent ? nodes.indexOf(n.parent) : null }));
+        const steps = chained.map((n) => ({ ...n.value(), parent: n.parent ? chained.indexOf(n.parent) : null }));
         submit.disabled = true;
         const body = { name: nameInput.value, steps, tags: tags.value(), trigger_outside: root.outsideBox.checked };
         try {
@@ -423,16 +503,11 @@ export function chainForm({ chain, account, prefill = {}, onCancel } = {}) {
   );
 
   if (editing && chain.steps.length) {
-    const nodes = [];
-    chain.steps.forEach((st, i) => {
-      const parent = i === 0 ? null : nodes[st.parent];
-      const n = makeNode(st, parent, i === 0 ? 'success' : st.when);
-      nodes.push(n);
-      if (parent) parent.kids.push(n);
-    });
+    chain.steps.forEach((st, i) => nodes.push(makeNode(st, i === 0 ? null : nodes[st.parent], i === 0 ? 'success' : st.when)));
     root = nodes[0];
   } else {
     root = makeNode(prefill.repoId && prefill.workflowId ? { repo_id: prefill.repoId, workflow_id: prefill.workflowId } : {});
+    nodes.push(root);
   }
   select(root);
   return form;
