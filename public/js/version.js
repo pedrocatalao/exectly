@@ -40,4 +40,7 @@ async function check() {
 }
 
 setInterval(check, CHECK_MS);
-document.addEventListener('visibilitychange', () => Date.now() - lastCheck >= 60_000 && check());
+// Back on the tab, or in its window from another one (the tab may have stayed in view): at most once a minute.
+const onReturn = () => Date.now() - lastCheck >= 60_000 && check();
+document.addEventListener('visibilitychange', onReturn);
+window.addEventListener('focus', onReturn);
