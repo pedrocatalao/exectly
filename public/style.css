@@ -81,8 +81,10 @@ body::before {
     radial-gradient(500px 300px at 15% 10%, rgb(45 212 191 / 0.08), transparent 70%);
 }
 #app { flex: 1; }
-a { color: var(--accent); text-decoration: none; }
-a:hover { text-decoration: underline; }
+/* Links take the colour of the text they're in, never red: red is for what failed. In text, a faint underline shows them. */
+a { color: inherit; text-decoration: none; }
+a:not([class]), .flow-gh { text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 40%, transparent); text-underline-offset: 2px; }
+a:hover, a:not([class]):hover { text-decoration: underline; }
 code, .mono { font-family: var(--mono); font-size: 0.9em; }
 code { background: var(--surface-2); padding: 0.1em 0.35em; border-radius: 5px; }
 h1 { font-size: 1.75rem; line-height: 1.15; margin: 0; letter-spacing: -0.03em; font-weight: 800; }
@@ -199,7 +201,6 @@ main { padding: 1.75rem 1.25rem 4rem; min-width: 0; }
 .tile { background: var(--glass); border: 1px solid var(--border); border-radius: var(--radius); padding: 1rem 1.1rem; box-shadow: var(--shadow); }
 .tile .k { font-size: 0.8rem; color: var(--muted); font-weight: 600; }
 .tile .v { font-size: 1.85rem; font-weight: 800; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; line-height: 1.25; }
-.tiles .tile:nth-child(3) .v { color: var(--brand); }
 .tile .s { font-size: 0.8rem; color: var(--muted); }
 
 .table-wrap { background: var(--glass); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); overflow-x: auto; }
@@ -460,7 +461,7 @@ html:not(.signed-in) #app > .boot { display: none; }
 .site-footer { color: var(--muted); font-size: 0.8rem; }
 .site-footer-inner { max-width: 1200px; margin: 0 auto; padding: 0 1.25rem 0.5rem; display: flex; flex-wrap: wrap; gap: 0.75rem 1.5rem; align-items: center; justify-content: space-between; }
 .site-footer nav { display: flex; flex-wrap: wrap; gap: 1.25rem; }
-.site-footer a { color: var(--muted); display: inline-flex; align-items: center; gap: 0.4rem; }
+.site-footer a { color: var(--muted); text-decoration: none; display: inline-flex; align-items: center; gap: 0.4rem; }
 .site-footer a:hover { color: var(--text); text-decoration: none; }
 .stars { border: 1px solid var(--border); border-radius: 999px; padding: 0 0.5rem; font-variant-numeric: tabular-nums; }
 
@@ -589,7 +590,7 @@ td a.name + .pill { margin-left: 0.4rem; vertical-align: 0.1em; }
 .dd-list { overflow-y: auto; outline: none; min-height: 0; }
 .dd-opt { padding: 0.42rem 0.6rem; border-radius: 6px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dd-opt.active { background: var(--surface-2); }
-.dd-opt.selected { font-weight: 650; color: var(--accent); }
+.dd-opt.selected { font-weight: 650; }
 .dd-opt.disabled { opacity: 0.5; cursor: default; }
 .dd-empty { padding: 0.5rem 0.6rem; color: var(--muted); }
 
@@ -955,7 +956,7 @@ fieldset.notify .hint { margin: 0.6rem 0 0.85rem; }
 /* A chain's name: a click shows its flow under the list. The one shown is marked. */
 .wf-item .chain-cell { cursor: pointer; }
 .wf-item .chain-cell:hover .sched-link, .wf-item .sched-line:has(.chain-cell):hover .sched-link { text-decoration: underline; text-decoration-color: var(--border); text-underline-offset: 2px; }
-.wf-item .chain-cell.on .sched-link, .wf-item .chain-cell.on .bullet { color: var(--accent); }
+.wf-item .chain-cell.on .bullet { color: var(--text); }
 /* A chain picked on a line of its own: its workflow has the selection (and the cursor) as a whole, and the
  * chain's line a brighter band of the cursor's own tone, inside the workflow's cursor bar. */
 .wfs-pane .sched-line:has(.chain-cell.on)::before {
