@@ -6,7 +6,7 @@ GitHub's cron starts late, sometimes by hours, and sometimes not at all. Exectly
 
 ### [Use it free at exectly.at →](https://exectly.at)
 
-[![Exectly in half a minute: GitHub's cron runs late, a schedule and a chain are made, and the runs come in live](docs/images/film.webp)](https://exectly.at)
+[![The Exectly dashboard: repositories, workflows with their schedules and chains, and the latest runs](public/dashboard.webp)](https://exectly.at)
 
 ## What you get
 
@@ -20,10 +20,6 @@ GitHub's cron starts late, sometimes by hours, and sometimes not at all. Exectly
 | ![A new schedule: weekdays at 09:00 in Lisbon, with its next runs](docs/images/schedule.webp) | ![A chain of workflows, with another one for when the first fails](docs/images/chain.webp) |
 | **A run, job by job** | **Slack and Google Chat** |
 | ![A running workflow and its jobs](docs/images/runs.webp) | ![The Slack and Google Chat channels of an organization](docs/images/notifications.webp) |
-
-**And all of it on one page:**
-
-![The Exectly dashboard: repositories, workflows with their schedules and chains, and the latest runs](public/dashboard.webp)
 
 ## Get started
 
