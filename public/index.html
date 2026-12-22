@@ -3,16 +3,16 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>GitHub Actions cron that runs on time · Exectly.at</title>
-    <meta name="description" content="GitHub Actions cron that starts on the minute, chains that run one workflow after another, Slack and Google Chat messages, and every workflow and run on one page." />
+    <title>Exectly.at: GitHub Actions scheduler, workflow chains and dashboard</title>
+    <meta name="description" content="Run your GitHub workflows exactly when you want: cron on the minute, in your time zone, chains across repositories, Slack and Google Chat messages. Free." />
     <link rel="canonical" href="https://exectly.at/" />
     <meta name="theme-color" content="#16181d" />
 
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="Exectly.at" />
     <meta property="og:url" content="https://exectly.at/" />
-    <meta property="og:title" content="Exectly.at: GitHub Actions cron that runs on time" />
-    <meta property="og:description" content="GitHub's on: schedule can start minutes or hours late, or skip runs. Exectly.at starts your workflows on the minute, chains them, and shows every workflow and run on one page." />
+    <meta property="og:title" content="Exectly.at: run your GitHub workflows exactly when you want" />
+    <meta property="og:description" content="Schedule them to the minute, chain them one after another, hear about it in Slack or Google Chat, and see every run on one page. Free, with your GitHub account." />
     <meta property="og:image" content="https://exectly.at/og.png" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
@@ -41,7 +41,7 @@
             "url": "https://exectly.at/",
             "applicationCategory": "DeveloperApplication",
             "operatingSystem": "Web",
-            "description": "A scheduler for GitHub Actions. It starts workflows through workflow_dispatch on the minute they are due, instead of relying on GitHub's best-effort on: schedule trigger, runs one workflow after another in chains, posts to Slack and Google Chat, and shows every workflow and run across your repositories in one dashboard.",
+            "description": "A GitHub Actions scheduler that runs your workflows exactly when you want. Schedule them to the minute in any time zone, chain them so one starts when another finishes, even across repositories, get Slack or Google Chat messages when they start, succeed or fail, and follow every run on one page. Free. It starts workflows through workflow_dispatch, so they don't wait for GitHub's best-effort on: schedule trigger.",
             "featureList": [
               "Cron schedules for GitHub Actions, dispatched on the minute",
               "Time zones with daylight-saving handling",
@@ -93,6 +93,14 @@
                 "acceptedAnswer": {
                   "@type": "Answer",
                   "text": "Add a Slack or Google Chat channel to Exectly.at with its incoming webhook link, then pick it on a schedule or a chain, and whether it hears when a run starts, succeeds or fails. Each message names the workflow, and a chain's say what it ran after and what runs next."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "How do I get an overview of all my GitHub Actions workflows?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "On GitHub, each repository has its own Actions tab. Exectly.at puts the workflows of all the repositories and organizations you install it on in one dashboard: what runs next, what is running now, and the run history, with what started each run and how it went. From there you can run a workflow, manage its schedules and chains, and set up notifications in Slack or Google Chat."
                 }
               }
             ]
@@ -217,7 +225,7 @@
             <section class="lp-act lp-act-page" data-scene="page">
               <div class="lp-act-copy">
                 <h2>Every workflow, one page.</h2>
-                <p>Across your repos and organizations.</p>
+                <p>A dashboard to manage and monitor GitHub Actions across your repos and organizations.</p>
               </div>
               <div class="lp-stage"><img src="/dashboard.webp" alt="The Exectly.at dashboard: repositories, each workflow with its schedules and chains, and the latest runs with a chain in progress" width="2400" height="1500" loading="lazy" decoding="async" /></div>
             </section>
@@ -259,6 +267,12 @@
             <summary>How do I get a Slack or Google Chat message when a workflow fails?</summary>
             <p>
               Add a Slack or Google Chat channel to Exectly.at with its incoming webhook link, then pick it on a schedule or a chain, and whether it hears when a run starts, succeeds or fails. Each message names the workflow, and a chain’s say what it ran after and what runs next.
+            </p>
+          </details>
+          <details>
+            <summary>How do I get an overview of all my GitHub Actions workflows?</summary>
+            <p>
+              On GitHub, each repository has its own Actions tab. Exectly.at puts the workflows of all the repositories and organizations you install it on in one dashboard: what runs next, what is running now, and the run history, with what started each run and how it went. From there you can run a workflow, manage its schedules and chains, and set up notifications in Slack or Google Chat.
             </p>
           </details>
           <details>
