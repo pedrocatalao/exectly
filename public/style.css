@@ -201,7 +201,6 @@ main { padding: 1.75rem 1.25rem 4rem; min-width: 0; }
 .tile { background: var(--glass); border: 1px solid var(--border); border-radius: var(--radius); padding: 1rem 1.1rem; box-shadow: var(--shadow); }
 .tile .k { font-size: 0.8rem; color: var(--muted); font-weight: 600; }
 .tile .v { font-size: 1.85rem; font-weight: 800; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; line-height: 1.25; }
-.tiles .tile:nth-child(3) .v { color: var(--brand); }
 .tile .s { font-size: 0.8rem; color: var(--muted); }
 
 .table-wrap { background: var(--glass); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); overflow-x: auto; }

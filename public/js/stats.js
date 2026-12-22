@@ -30,8 +30,8 @@ export function statTiles(s, upNext) {
     theirs,
   );
   takeTurns(ours, [
-    ['Avg. delay', delay(s.avg_delay_ms), s.max_delay_ms == null ? 'due → dispatched' : `worst ${delay(s.max_delay_ms)}`],
-    ['Dispatch failures', String(s.dispatch_failed || 0), 'refused by GitHub'],
+    ['Avg. delay', s.avg_delay_ms == null ? delay(null) : h('span', { class: s.avg_delay_ms < 60_000 ? 'good-text' : 'warn-text' }, delay(s.avg_delay_ms)), s.max_delay_ms == null ? 'due → dispatched' : `worst ${delay(s.max_delay_ms)}`],
+    ['Dispatch failures', h('span', { class: s.dispatch_failed ? 'bad-text' : 'good-text' }, String(s.dispatch_failed || 0)), 'refused by GitHub'],
   ]);
   takeTurns(theirs, [
     ['Avg. delay', '…', 'asking GitHub'],
