@@ -39,10 +39,10 @@ export function buildWorkflowsPane(page) {
     // Under Chained, Activity shows only chain runs (with a chain picked, that chain's, under any of them).
     page.drawRuns(true);
   };
-  /** Show only the schedules and chains with this tag ('' for all again), and the runs of their workflows. */
+  /** Show every schedule and chain with this tag, whichever chip was on ('' for all again), and the runs of their workflows. */
   const setTag = (t) => {
     if (t === page.sel.tag) return;
-    page.sel = { ...page.sel, tag: t };
+    page.sel = { ...page.sel, show: '', tag: t };
     page.home.sel = page.sel;
     history.replaceState(null, '', homeHref(page.sel));
     state.homeHref = homeHref(page.sel);
@@ -53,7 +53,7 @@ export function buildWorkflowsPane(page) {
   const tagLink = (t) =>
     h('a', {
       class: `stag${sameTag(t, page.sel.tag) ? ' on' : ''}`,
-      href: homeHref({ ...page.sel, tag: t }),
+      href: homeHref({ ...page.sel, show: '', tag: t }),
       title: sameTag(t, page.sel.tag) ? 'Show everything again' : `Show only what’s tagged “${t}”`,
       onclick: (ev) => {
         if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.button) return;
@@ -61,7 +61,7 @@ export function buildWorkflowsPane(page) {
         setTag(sameTag(t, page.sel.tag) ? '' : t);
       },
     }, t);
-  // The tag picked, next to All, Scheduled and Chained, with how many lines have it; a click clears it.
+  // The tag picked, instead of All, Scheduled or Chained, with how many lines have it; a click clears it.
   const tagChip = h('a', { class: 'chip on tag-filter', href: '/', onclick: (ev) => {
     if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.button) return;
     ev.preventDefault();
@@ -152,8 +152,7 @@ export function buildWorkflowsPane(page) {
   };
   const drawWorkflows = (animate = false) => {
     for (const c of showChips) {
-      // With a tag picked, All goes without saying; Scheduled or Chained still narrows it.
-      c.classList.toggle('on', c.dataset.show === page.sel.show && !(page.sel.tag && !page.sel.show));
+      c.classList.toggle('on', !page.sel.tag && c.dataset.show === page.sel.show);
       c.href = homeHref({ ...page.sel, show: c.dataset.show, tag: '' });
     }
     const repos = shownRepos();
@@ -161,7 +160,7 @@ export function buildWorkflowsPane(page) {
     scheduledCount.textContent = String(inRepos.length);
     const chainsHere = chainsShown();
     chainCount.textContent = String(chainsHere.length);
-    drawTagChip([...(page.sel.show === 'chained' ? [] : inRepos), ...(page.sel.show === 'scheduled' ? [] : chainsHere)].filter(tagged).length);
+    drawTagChip([...inRepos, ...chainsHere].filter(tagged).length);
     const shownErrors = repos.filter((r) => errors.has(r.id));
     wfProblems.replaceChildren(shownErrors.length ? h('div', { class: 'banner warn' }, `Could not read ${shownErrors.length} ${shownErrors.length === 1 ? 'repository' : 'repositories'}: ${errors.get(shownErrors[0].id)}`) : '');
     if (!repos.length) {
@@ -183,7 +182,7 @@ export function buildWorkflowsPane(page) {
     if (!items.length) {
       wfList.replaceChildren();
       return wfBody.replaceChildren(
-        h('p', { class: 'muted pane-empty' }, needle() ? `No workflows match “${page.sel.q.trim()}”.` : page.sel.tag ? `${page.sel.show === 'chained' ? 'No chain' : page.sel.show === 'scheduled' ? 'No schedule' : 'Nothing'} here is tagged “${page.sel.tag}”.` : progress.busy ? 'Loading workflows…' : page.sel.show === 'scheduled' ? ['Nothing is scheduled here yet. Click ', h('strong', {}, 'Schedule'), ' next to a workflow under ', h('a', { href: homeHref({ ...page.sel, show: '' }) }, 'All'), '.'] : page.sel.show === 'chained' ? ['No workflow here starts a chain yet. Click ', h('strong', {}, 'Chain it'), ' next to a workflow under ', h('a', { href: homeHref({ ...page.sel, show: '' }) }, 'All'), '.'] : 'No workflows here.'),
+        h('p', { class: 'muted pane-empty' }, needle() ? `No workflows match “${page.sel.q.trim()}”.` : page.sel.tag ? `Nothing here is tagged “${page.sel.tag}”.` : progress.busy ? 'Loading workflows…' : page.sel.show === 'scheduled' ? ['Nothing is scheduled here yet. Click ', h('strong', {}, 'Schedule'), ' next to a workflow under ', h('a', { href: homeHref({ ...page.sel, show: '' }) }, 'All'), '.'] : page.sel.show === 'chained' ? ['No workflow here starts a chain yet. Click ', h('strong', {}, 'Chain it'), ' next to a workflow under ', h('a', { href: homeHref({ ...page.sel, show: '' }) }, 'All'), '.'] : 'No workflows here.'),
       );
     }
     if (!wfBody.contains(wfList)) {
