@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>GitHub Actions cron that runs on time · Exectly.at</title>
-    <meta name="description" content="Execute your GitHub Actions workflows exactly at the time you set: cron that runs on time, and one dashboard for all your workflows and runs." />
+    <meta name="description" content="GitHub Actions cron that starts on the minute, chains that run one workflow after another, Slack and Google Chat messages, and every workflow and run on one page." />
     <link rel="canonical" href="https://exectly.at/" />
     <meta name="theme-color" content="#16181d" />
 
@@ -12,7 +12,7 @@
     <meta property="og:site_name" content="Exectly.at" />
     <meta property="og:url" content="https://exectly.at/" />
     <meta property="og:title" content="Exectly.at: GitHub Actions cron that runs on time" />
-    <meta property="og:description" content="GitHub's on: schedule can start minutes or hours late, or skip runs. Exectly.at starts your workflows on the minute, with one dashboard for every workflow and run." />
+    <meta property="og:description" content="GitHub's on: schedule can start minutes or hours late, or skip runs. Exectly.at starts your workflows on the minute, chains them, and shows every workflow and run on one page." />
     <meta property="og:image" content="https://exectly.at/og.png" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
@@ -41,10 +41,12 @@
             "url": "https://exectly.at/",
             "applicationCategory": "DeveloperApplication",
             "operatingSystem": "Web",
-            "description": "A scheduler for GitHub Actions. It starts workflows through workflow_dispatch on the minute they are due, instead of relying on GitHub's best-effort on: schedule trigger, and shows every workflow and run across your repositories in one dashboard.",
+            "description": "A scheduler for GitHub Actions. It starts workflows through workflow_dispatch on the minute they are due, instead of relying on GitHub's best-effort on: schedule trigger, runs one workflow after another in chains, posts to Slack and Google Chat, and shows every workflow and run across your repositories in one dashboard.",
             "featureList": [
               "Cron schedules for GitHub Actions, dispatched on the minute",
               "Time zones with daylight-saving handling",
+              "Chains: run a workflow when another finishes, on success, failure or either, up to 10 steps, across repositories",
+              "Slack and Google Chat messages when a scheduled workflow or a chain's step starts, succeeds or fails",
               "One dashboard for all workflows and runs across repositories and organizations",
               "Live run status from GitHub webhooks",
               "Moves a workflow's on: schedule to Exectly.at with a reviewed change to the workflow file"
@@ -76,6 +78,22 @@
                   "@type": "Answer",
                   "text": "Add a workflow_dispatch trigger to the workflow and have something outside GitHub send the dispatch at the right time. Exectly.at does this for you: sign in with GitHub, install the Exectly.at GitHub App on the repositories you choose, and set a cron expression and time zone. It can add workflow_dispatch to the workflow and remove the old on: schedule, showing you the diff first."
                 }
+              },
+              {
+                "@type": "Question",
+                "name": "How do I run one GitHub Actions workflow after another?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "With GitHub alone, the second workflow uses the workflow_run trigger, which can't chain more than three levels of workflows. In Exectly.at you make a chain instead: pick the workflow that starts it, then what runs next, on success, on failure or either, up to 10 steps and across repositories. The workflow files stay as they are, apart from the workflow_dispatch trigger each step after the first needs."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "How do I get a Slack or Google Chat message when a workflow fails?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Add a Slack or Google Chat channel to Exectly.at with its incoming webhook link, then pick it on a schedule or a chain, and whether it hears when a run starts, succeeds or fails. Each message names the workflow, and a chain's say what it ran after and what runs next."
+                }
               }
             ]
           }
@@ -97,35 +115,19 @@
         </div>
 
         <section class="lp-hero">
-          <div class="lp-copy">
-            <p class="lp-eyebrow">Scheduling, chaining and monitoring for GitHub Actions</p>
-            <h1><span class="exec">Execute</span> your GitHub workflows <em>exactly</em> how and when you want.</h1>
-            <p class="lp-sub">
-              Schedules that start on the minute, where GitHub’s <code>on: schedule</code> runs late or not at all.
-              Chains that run one workflow after another. And every workflow and run across your repos, on one page.
-            </p>
+          <div class="lp-hero-in">
+            <!-- The name comes together from the headline's exec and tly (js/landing.js). -->
+            <div class="lp-mark" aria-hidden="true">
+              <img class="lp-owl" src="/logo.png" alt="" width="112" height="112" />
+              <p class="lp-word"><span>Exec</span><span>tly</span><span>.at</span></p>
+            </div>
+            <h1><span class="lp-l1">Let your GitHub workflows <span class="exec"><span>exec</span>ute</span></span> <span class="lp-l2"><em>exac<span>tly</span></em> how and when you want.</span></h1>
+            <p class="lp-sub">Schedules that start on the minute. Chains that run one workflow after another. Every workflow and run across your repos, on one page.</p>
             <div class="lp-actions" id="lp-hero-cta">
               <a class="btn lp-cta" href="/auth/login"><svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>Sign in with GitHub</a>
               <a class="lp-more" href="#why-late">Why is GitHub late? →</a>
             </div>
           </div>
-
-          <!-- The final picture; js/landing.js rewinds it and plays it once. -->
-          <figure class="lp-compare" id="lp-race">
-            <figcaption>A run due at <strong>09:00</strong>, for example</figcaption>
-            <!-- The time ticking from 09:00 as the bars grow, shown above the caption (js/landing.js). -->
-            <div class="lp-clock" hidden><strong>09:47</strong><span>now</span></div>
-            <div class="lp-row is-late">
-              <span class="lp-who">GitHub <code>schedule</code></span>
-              <span class="lp-bar"><i style="width: 78%"></i></span>
-              <span class="lp-delta">+47 min</span>
-            </div>
-            <div class="lp-row is-on-time">
-              <span class="lp-who">Exectly.at</span>
-              <span class="lp-bar"><i style="width: 2%"></i></span>
-              <span class="lp-delta">+0.4 s</span>
-            </div>
-          </figure>
         </section>
 
         <!-- A hint near the window's bottom that there's more below: it fades while the page scrolls and comes
@@ -137,63 +139,89 @@
           </a>
         </div>
 
-        <!-- Each chapter's scene is drawn as it ends; js/landing.js rewinds it and plays it once, when it scrolls into view. -->
-        <div class="lp-story" id="how-it-works">
-          <section class="lp-chapter" data-scene="schedule">
-            <div class="lp-chapter-copy">
-              <p class="lp-eyebrow">Schedules</p>
-              <h2>Your cron, in your time zone</h2>
-              <p>Write the cron you already know, pick a time zone, and see the next runs before you save. Dispatched the second its minute starts, daylight saving included.</p>
-            </div>
-            <div class="lp-scene" aria-hidden="true">
-              <div class="lp-fields">
-                <div><p class="lp-label">Workflow</p><div class="lp-input">Nightly backup · acme-labs/site</div></div>
-                <div><p class="lp-label">Time zone</p><div class="lp-input">Europe/Lisbon</div></div>
+        <!-- Five acts, each drawn here as it ends. js/landingFilm.js stacks them on one screen that stays put while
+             the page scrolls, and plays each as its turn comes. -->
+        <div class="lp-film" id="how-it-works">
+          <div class="lp-reel">
+            <section class="lp-act" data-scene="late">
+              <div class="lp-act-copy">
+                <h2>GitHub’s cron runs late.</h2>
+                <p>Its <code>on: schedule</code> can start minutes or hours late, or not at all. Exectly.at starts on the minute.</p>
               </div>
-              <p class="lp-label">Cron</p>
-              <div class="lp-input lp-mono"><span class="lp-typed">0 9 * * 1-5</span><span class="lp-caret"></span></div>
-              <div class="lp-preview">
-                <strong>At 09:00, Monday to Friday <span>(Europe/Lisbon)</span></strong>
-                <ol class="lp-next"><li>Monday, 09:00</li><li>Tuesday, 09:00</li><li>Wednesday, 09:00</li></ol>
+              <div class="lp-stage lp-race" aria-hidden="true">
+                <p class="lp-due">A run due at 09:00, for example</p>
+                <p class="lp-clock">09:47:00</p>
+                <div class="lp-lane is-late"><span class="lp-who">GitHub cron</span><span class="lp-track" style="--at: 78.3%"><i></i><b>+47 min</b></span></div>
+                <div class="lp-lane is-on-time"><span class="lp-who">Exectly.at</span><span class="lp-track" style="--at: 0%"><i></i><b>+0.4 s</b></span></div>
               </div>
-              <div class="lp-saved"><span class="btn small">Saved</span></div>
-            </div>
-          </section>
+            </section>
 
-          <section class="lp-chapter" data-scene="chain">
-            <div class="lp-chapter-copy">
-              <p class="lp-eyebrow">Chains</p>
-              <h2>One workflow after another</h2>
-              <p>Start a workflow when another finishes: on success, on failure, or either, across repositories, up to 10 steps.</p>
-            </div>
-            <div class="lp-scene lp-chain" aria-hidden="true">
-              <svg viewBox="-2 6 524 182">
-                <path class="lp-link lp-ok" d="M150 38 H185" />
-                <path class="lp-link lp-ok" d="M335 38 H370" />
-                <path class="lp-link lp-fail" d="M75 66 C75 150, 120 153, 185 153" />
-                <text class="lp-fail-label" x="96" y="104">if it fails</text>
-                <g class="lp-node"><rect x="0" y="10" width="150" height="56" rx="11" /><circle class="lp-dot lp-done" cx="18" cy="38" r="5.5" /><text x="32" y="35">Build notes</text><text class="lp-sub" x="32" y="53">acme-labs/notes</text></g>
-                <g class="lp-node"><rect x="185" y="10" width="150" height="56" rx="11" /><circle class="lp-dot lp-done" cx="203" cy="38" r="5.5" /><text x="217" y="35">Update site</text><text class="lp-sub" x="217" y="53">acme-labs/site</text></g>
-                <g class="lp-node"><rect x="370" y="10" width="150" height="56" rx="11" /><circle class="lp-dot lp-done" cx="388" cy="38" r="5.5" /><text x="402" y="35">Publish</text><text class="lp-sub" x="402" y="53">acme-labs/site</text></g>
-                <g class="lp-node"><rect x="185" y="125" width="150" height="56" rx="11" /><circle class="lp-dot" cx="203" cy="153" r="5.5" /><text x="217" y="150">Notify on-call</text><text class="lp-sub" x="217" y="168">acme-labs/ops</text></g>
-              </svg>
-              <div class="lp-chain-foot"><span>Release chain</span><span class="lp-chain-status"><b class="good-text">succeeded</b> · took 4m 12s</span></div>
-            </div>
-          </section>
+            <section class="lp-act" data-scene="schedule">
+              <div class="lp-act-copy">
+                <h2>Schedule any workflow.</h2>
+                <p>The cron you already know, on the minute, in your time zone. Daylight saving included.</p>
+              </div>
+              <div class="lp-stage" aria-hidden="true">
+                <div class="lp-dlg">
+                  <p class="lp-dlg-title">New schedule</p>
+                  <p class="lp-dlg-where">acme-labs/notes · build.yml</p>
+                  <div class="lp-fields">
+                    <div><p>Workflow</p><div class="lp-inp">Build notes</div></div>
+                    <div><p>Branch</p><div class="lp-inp">main</div></div>
+                    <div><p>Cron</p><div class="lp-inp lp-mono lp-cron"><span class="lp-typed">0 9 * * 1-5</span><i class="lp-caret"></i></div></div>
+                    <div><p>Time zone</p><div class="lp-inp">Europe/Lisbon</div></div>
+                  </div>
+                  <p class="lp-says">At 09:00, Monday to Friday</p>
+                  <ol class="lp-next"><li><b>Monday</b><span>09:00</span></li><li><b>Tuesday</b><span>09:00</span></li><li><b>Wednesday</b><span>09:00</span></li></ol>
+                  <div class="lp-dlg-foot"><span class="lp-btn">Cancel</span><span class="lp-btn go lp-save">Save schedule</span></div>
+                </div>
+                <div class="lp-saved"></div>
+              </div>
+            </section>
 
-          <section class="lp-chapter" data-scene="activity">
-            <div class="lp-chapter-copy">
-              <p class="lp-eyebrow">One page</p>
-              <h2>Every run, as it happens</h2>
-              <p>Every workflow and run across your repositories and organizations, updating live, with how late GitHub’s own cron has been.</p>
-            </div>
-            <div class="lp-scene" aria-hidden="true">
-              <div class="lp-run"><div><span class="lp-run-name">Update site</span> <span class="pill good lp-first">success</span><div class="lp-run-sub">acme-labs/site · main</div></div><div class="lp-run-when"><span class="tag">Chain</span><div>just now</div></div></div>
-              <div class="lp-run"><div><span class="lp-run-name">Build notes</span> <span class="pill good">success</span><div class="lp-run-sub">acme-labs/notes · main</div></div><div class="lp-run-when"><span class="tag">Exectly</span><div class="good-text">on time · +0.4s</div></div></div>
-              <div class="lp-run"><div><span class="lp-run-name">Nightly backup</span> <span class="pill good">success</span><div class="lp-run-sub">acme-labs/site · main</div></div><div class="lp-run-when"><span class="tag">Exectly</span><div class="good-text">on time · +0.3s</div></div></div>
-              <div class="lp-run"><div><span class="lp-run-name">Lint</span> <span class="pill bad">failure</span><div class="lp-run-sub">acme-labs/notes · push</div></div><div class="lp-run-when"><div>14 min ago</div></div></div>
-            </div>
-          </section>
+            <section class="lp-act" data-scene="chain">
+              <div class="lp-act-copy">
+                <h2>Then chain them.</h2>
+                <p>When one finishes, the next one starts: on success, on failure or either, across repositories, up to 10 steps.</p>
+              </div>
+              <div class="lp-stage lp-builder" aria-hidden="true">
+                <div class="lp-bhead"><div class="lp-inp lp-name"><span class="lp-typed">Lint, then spell check</span><i class="lp-caret"></i></div><span class="lp-status" data-state="ok">succeeded</span><span class="lp-btn lp-save">Save</span><span class="lp-btn go lp-run">Run now</span></div>
+                <div class="lp-canvas">
+                  <svg class="lp-edges wide" viewBox="0 0 560 190"><path class="base e0" pathLength="1" d="M152 68H213" /><path class="base e1" pathLength="1" d="M347 68H408" /><path class="fail e2" d="M347 68C378 68 378 152 408 152" /><path class="ran e0" pathLength="1" d="M152 68H213" /><path class="ran e1" pathLength="1" d="M347 68H408" /></svg>
+                  <svg class="lp-edges tall" viewBox="0 0 230 260"><path class="base e0" pathLength="1" d="M77 58V80" /><path class="base e1" pathLength="1" d="M77 124V146" /><path class="fail e2" d="M144 102C186 102 186 160 186 210" /><path class="ran e0" pathLength="1" d="M77 58V80" /><path class="ran e1" pathLength="1" d="M77 124V146" /></svg>
+                  <div class="lp-node n0" data-state="ok"><span class="lp-starts">starts it</span><svg class="lp-st" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /><path class="arc" d="M12 2a10 10 0 0 1 10 10" /><path class="tick" d="M7.5 12.5l3 3 6-6.5" /><path class="slash" d="M8 16l8-8" /></svg><div><b>Lint notes</b><small>notes · lint.yml</small></div></div>
+                  <div class="lp-node n1" data-state="ok"><svg class="lp-st" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /><path class="arc" d="M12 2a10 10 0 0 1 10 10" /><path class="tick" d="M7.5 12.5l3 3 6-6.5" /><path class="slash" d="M8 16l8-8" /></svg><div><b>Spell check</b><small>notes · spell.yml</small></div></div>
+                  <div class="lp-node n2" data-state="ok"><svg class="lp-st" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /><path class="arc" d="M12 2a10 10 0 0 1 10 10" /><path class="tick" d="M7.5 12.5l3 3 6-6.5" /><path class="slash" d="M8 16l8-8" /></svg><div><b>Publish site</b><small>site · publish.yml</small></div></div>
+                  <div class="lp-node n3" data-state="skip"><svg class="lp-st" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /><path class="arc" d="M12 2a10 10 0 0 1 10 10" /><path class="tick" d="M7.5 12.5l3 3 6-6.5" /><path class="slash" d="M8 16l8-8" /></svg><div><b>Tell the team</b><small>ops · notify.yml</small></div></div>
+                  <span class="lp-plus p0">+ then</span><span class="lp-plus p1">+ then</span><span class="lp-plus p2">+ if it fails</span>
+                  <span class="lp-elabel">if it fails</span>
+                </div>
+              </div>
+            </section>
+
+            <section class="lp-act" data-scene="activity">
+              <div class="lp-act-copy">
+                <h2>Every run, live.</h2>
+                <p>What started it and how it went, here and in Slack or Google Chat.</p>
+              </div>
+              <div class="lp-stage lp-activity" aria-hidden="true">
+                <div class="lp-ahead"><b>Activity</b><span><i></i>updating live</span></div>
+                <div class="lp-arow"><div><b>Publish site</b> <span class="pill good">success</span><small>site · #212 · main</small></div><div><span class="tag chain">Chain</span><small class="">Lint, then spell check</small></div><div class="lp-when">just now</div></div>
+                <div class="lp-arow"><div><b>Spell check</b> <span class="pill good">success</span><small>notes · #506 · main</small></div><div><span class="tag chain">Chain</span><small class="">Lint, then spell check</small></div><div class="lp-when">1 min ago</div></div>
+                <div class="lp-arow"><div><b>Lint notes</b> <span class="pill good">success</span><small>notes · #502 · main</small></div><div><span class="tag exectly">Exectly</span><small class="good-text">on time · +0.4s</small></div><div class="lp-when">2 min ago</div></div>
+                <div class="lp-arow"><div><b>Build notes</b> <span class="pill good">success</span><small>notes · #611 · main</small></div><div><span class="tag exectly">Exectly</span><small class="good-text">on time · +0.3s</small></div><div class="lp-when">09:00</div></div>
+                <div class="lp-arow"><div><b>Nightly backup</b> <span class="pill good">success</span><small>site · #88 · main</small></div><div><span class="tag exectly">Exectly</span><small class="good-text">on time · +0.5s</small></div><div class="lp-when">02:00</div></div>
+              </div>
+            </section>
+
+            <section class="lp-act lp-act-page" data-scene="page">
+              <div class="lp-act-copy">
+                <h2>Every workflow, one page.</h2>
+                <p>Across your repos and organizations.</p>
+              </div>
+              <div class="lp-stage"><img src="/dashboard.webp" alt="The Exectly.at dashboard: repositories, each workflow with its schedules and chains, and the latest runs with a chain in progress" width="2400" height="1500" loading="lazy" decoding="async" /></div>
+            </section>
+          </div>
         </div>
 
         <section class="lp-faq" id="faq">
@@ -222,6 +250,18 @@
             </p>
           </details>
           <details>
+            <summary>How do I run one GitHub Actions workflow after another?</summary>
+            <p>
+              With GitHub alone, the second workflow uses the <code>workflow_run</code> trigger, which can’t chain more than three levels of workflows. In Exectly.at you make a chain instead: pick the workflow that starts it, then what runs next, on success, on failure or either, up to 10 steps and across repositories. The workflow files stay as they are, apart from the <code>workflow_dispatch</code> trigger each step after the first needs.
+            </p>
+          </details>
+          <details>
+            <summary>How do I get a Slack or Google Chat message when a workflow fails?</summary>
+            <p>
+              Add a Slack or Google Chat channel to Exectly.at with its incoming webhook link, then pick it on a schedule or a chain, and whether it hears when a run starts, succeeds or fails. Each message names the workflow, and a chain’s say what it ran after and what runs next.
+            </p>
+          </details>
+          <details>
             <summary>Do I have to change my workflow?</summary>
             <p>
               It needs a <code>workflow_dispatch</code> trigger. Exectly.at offers to add it the first time, as a commit or a pull
@@ -236,6 +276,12 @@
               own GitHub rights). All of it is granted when you install the App, on the repositories you choose.
             </p>
           </details>
+        </section>
+
+        <section class="lp-end">
+          <img src="/logo.png" alt="" width="96" height="96" loading="lazy" />
+          <h2>Run them <em>exactly</em> when you want.</h2>
+          <a class="btn lp-cta" href="/auth/login"><svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>Sign in with GitHub</a>
         </section>
       </main>
     </div>
