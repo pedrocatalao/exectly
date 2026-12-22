@@ -81,8 +81,10 @@ body::before {
     radial-gradient(500px 300px at 15% 10%, rgb(45 212 191 / 0.08), transparent 70%);
 }
 #app { flex: 1; }
-a { color: var(--accent); text-decoration: none; }
-a:hover { text-decoration: underline; }
+/* Links take the colour of the text they're in, never red: red is for what failed. In text, a faint underline shows them. */
+a { color: inherit; text-decoration: none; }
+a:not([class]), .flow-gh { text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 40%, transparent); text-underline-offset: 2px; }
+a:hover, a:not([class]):hover { text-decoration: underline; }
 code, .mono { font-family: var(--mono); font-size: 0.9em; }
 code { background: var(--surface-2); padding: 0.1em 0.35em; border-radius: 5px; }
 h1 { font-size: 1.75rem; line-height: 1.15; margin: 0; letter-spacing: -0.03em; font-weight: 800; }
@@ -460,7 +462,7 @@ html:not(.signed-in) #app > .boot { display: none; }
 .site-footer { color: var(--muted); font-size: 0.8rem; }
 .site-footer-inner { max-width: 1200px; margin: 0 auto; padding: 0 1.25rem 0.5rem; display: flex; flex-wrap: wrap; gap: 0.75rem 1.5rem; align-items: center; justify-content: space-between; }
 .site-footer nav { display: flex; flex-wrap: wrap; gap: 1.25rem; }
-.site-footer a { color: var(--muted); display: inline-flex; align-items: center; gap: 0.4rem; }
+.site-footer a { color: var(--muted); text-decoration: none; display: inline-flex; align-items: center; gap: 0.4rem; }
 .site-footer a:hover { color: var(--text); text-decoration: none; }
 .stars { border: 1px solid var(--border); border-radius: 999px; padding: 0 0.5rem; font-variant-numeric: tabular-nums; }
 
@@ -589,7 +591,7 @@ td a.name + .pill { margin-left: 0.4rem; vertical-align: 0.1em; }
 .dd-list { overflow-y: auto; outline: none; min-height: 0; }
 .dd-opt { padding: 0.42rem 0.6rem; border-radius: 6px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dd-opt.active { background: var(--surface-2); }
-.dd-opt.selected { font-weight: 650; color: var(--accent); }
+.dd-opt.selected { font-weight: 650; }
 .dd-opt.disabled { opacity: 0.5; cursor: default; }
 .dd-empty { padding: 0.5rem 0.6rem; color: var(--muted); }
 
