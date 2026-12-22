@@ -468,6 +468,11 @@ html:not(.signed-in) #app > .boot { display: none; }
 .toast { background: var(--text); color: var(--bg); padding: 0.65rem 1rem; border-radius: 8px; box-shadow: 0 6px 24px rgb(0 0 0 / 0.2); font-weight: 500; }
 .toast.bad { background: var(--bad); color: #fff; }
 .toast a { color: inherit; text-decoration: underline; }
+.toast.new-version { display: flex; align-items: center; gap: 0.75rem; justify-self: center; padding: 0.5rem 0.6rem 0.5rem 1rem; }
+.toast.new-version .btn { background: var(--bg); color: var(--text); border-color: transparent; }
+.toast .note-close { display: inline-grid; place-items: center; width: 1.6rem; height: 1.6rem; padding: 0; border: 0; background: none; color: inherit; opacity: 0.65; cursor: pointer; }
+.toast .note-close:hover { opacity: 1; }
+.toast .note-close svg { width: 14px; height: 14px; }
 
 
 /* ---- workflows & runs overview ---- */
@@ -887,16 +892,6 @@ fieldset.notify { padding-bottom: 0.15rem; }
 .notify-events label.check { margin: 0; gap: 0.35rem; font-size: 0.9rem; }
 .notify-add { margin-top: 0.6rem; max-width: 18rem; }
 fieldset.notify .hint { margin: 0.6rem 0 0.85rem; }
-/* a chain's, on one line until it's opened */
-.chain-notify { flex: none; margin-bottom: 0.6rem; }
-.chain-notify summary { display: flex; align-items: center; gap: 0.45rem; width: fit-content; max-width: 100%; list-style: none; cursor: pointer; font-size: 0.9rem; }
-.chain-notify summary::-webkit-details-marker { display: none; }
-.chain-notify summary .sub { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
-.chain-notify summary .chev svg { width: 12px; height: 12px; transform: rotate(180deg); }
-.chain-notify[open] summary .chev svg { transform: rotate(270deg); }
-.chain-notify-body { max-height: 15rem; overflow-y: auto; overscroll-behavior: contain; margin-top: 0.35rem; }
-.chain-notify-body > .hint { margin: 0 0 0.5rem; }
-.chain-notify-body fieldset { margin: 0; }
 @media (max-width: 640px) { .notify-row { flex-wrap: wrap; } }
 
 /* ---- a schedule (or a new one) in a modal over the page ---- */
@@ -978,6 +973,7 @@ fieldset.notify .hint { margin: 0.6rem 0 0.85rem; }
 .chain-run-when { white-space: nowrap; color: var(--muted); }
 .chain-run-by { color: var(--muted); font-size: 0.8rem; white-space: nowrap; }
 .chain-run-err { grid-column: 2 / -1; }
+@media (max-width: 640px) { .chain-run-by { grid-column: 2 / -1; white-space: normal; } }
 .chain-path { display: flex; flex-wrap: wrap; align-items: center; gap: 0.2rem 0.4rem; min-width: 0; }
 .chain-step-run { display: inline-flex; align-items: center; gap: 0.25rem; white-space: nowrap; }
 .chain-step-run a { color: inherit; text-decoration: none; }
@@ -1014,29 +1010,12 @@ a.flow-job { text-decoration: none; }
 .flow-lines text.either { fill: var(--info); }
 .flow-lines text.off { fill: var(--muted); }
 
-/* the chain's form fills a fixed-height modal: name and tags, then the flow and the picked step, half the room each */
-.dialog.page-modal.chain-modal { height: min(780px, calc(100dvh - 3rem)); overflow: hidden; }
-.chain-modal .modal-body { height: 100%; display: flex; flex-direction: column; box-sizing: border-box; }
-.chain-modal .chain-form { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.chain-form-head { align-items: center; margin-bottom: 0.9rem; }
-.chain-form-head h1 { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.chain-form-head .actions { display: flex; align-items: center; gap: 0.6rem; }
-.chain-form-head label.check { margin: 0; }
-.chain-top { display: grid; grid-template-columns: 1fr 1.3fr; gap: 0 1rem; }
-.chain-top.three { grid-template-columns: 1fr 1fr 1.3fr; }
-.chain-top .field { margin-bottom: 0.6rem; }
-.chain-modal .chain-editor { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; margin: 0; }
-.chain-modal .chain-step { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .step-main { display: grid; grid-template-columns: 1.6fr 1fr; gap: 0 1rem; }
 .step-main .field { margin-bottom: 0.5rem; }
-.chain-modal .chain-edit-graph { flex: 1 1 0; min-height: 0; overflow: visible; margin: 0.2rem 0 0.75rem; }
-@media (max-width: 760px) {
-  .dialog.page-modal.chain-modal { height: 100dvh; }
-  .chain-top, .chain-top.three, .step-main { grid-template-columns: 1fr; }
-}
+@media (max-width: 760px) { .step-main { grid-template-columns: 1fr; } }
 
 /* the form: the flow, where a box picks the step to edit above it and a (+) adds one after it */
-.chain-edit-graph { overflow: auto; margin: 0.25rem 0 0.4rem; border: 1px solid var(--border); border-radius: 10px; background: color-mix(in srgb, var(--surface) 55%, transparent); }
+.chain-edit-graph { margin: 0.25rem 0 0.4rem; border: 1px solid var(--border); border-radius: 10px; background: color-mix(in srgb, var(--surface) 55%, transparent); }
 .flow-graph.edit .flow-job.picked { border-color: var(--text); box-shadow: 0 0 0 2px color-mix(in srgb, var(--text) 18%, transparent); }
 .flow-graph.edit .flow-job.empty { border-style: dashed; }
 .flow-graph.edit .flow-job.empty .name { color: var(--muted); font-weight: 500; }
@@ -1046,7 +1025,7 @@ a.flow-job { text-decoration: none; }
 .add-menu { position: absolute; z-index: 3; display: grid; gap: 0.3rem; padding: 0.45rem; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); box-shadow: 0 8px 24px rgb(0 0 0 / 0.3); }
 .add-menu .sub { color: var(--muted); font-size: 0.74rem; white-space: nowrap; }
 .add-menu .add-lane { justify-content: center; }
-.chain-editor { margin-top: 0.6rem; }
+.chain-editor { margin: 0.6rem 0 1rem; }
 .add-lane { display: inline-flex; align-items: center; gap: 0.25rem; border: 1px dashed var(--border); background: none; border-radius: 999px; padding: 0.1rem 0.6rem; font: inherit; font-size: 0.76rem; cursor: pointer; }
 .add-lane .glyph svg { width: 12px; height: 12px; stroke-width: 2.2; }
 .add-lane.ok { color: var(--good); }

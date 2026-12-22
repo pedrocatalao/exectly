@@ -76,7 +76,7 @@ const pages = process.env.PAGES ? JSON.parse(process.env.PAGES) : [
     [...d.querySelectorAll('button')].find((b) => b.textContent === 'Weekdays 09:00').click();
     await sleep(800);
     return 1;`],
-  ['4-chain', '/chain/1/edit'],
+  ['4-chain', '/chain/1'],
   ['5-notifications', '/notify', `[...document.querySelectorAll('.notify-orgs .chip')].find((c) => c.textContent === 'acme-labs')?.click(); return 1;`],
 ];
 for (const [name, path, setup] of pages) {

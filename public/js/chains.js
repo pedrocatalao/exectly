@@ -8,7 +8,7 @@ import { ask } from './dialogs.js';
 import { spanOf } from './flow.js';
 import { absTime, when } from './format.js';
 import { modalState } from './modals.js';
-import { homeHref, navigate } from './router.js';
+import { homeHref } from './router.js';
 import { loadRepos } from './scheduleForm.js';
 import { scheduleChanged } from './schedules.js';
 import { tile } from './stats.js';
@@ -74,7 +74,7 @@ export function chainTrigger(a) {
 const canRunNow = (a) => a.can_write && a.steps[0]?.dispatchable !== false;
 
 export function chainGear(a) {
-  return h('a', { class: 'row-icon', href: `/chain/${a.id}`, 'aria-label': 'Chain details', title: 'This chain: its runs, and Run now, Edit, Pause and Delete' }, icon('gear', 'glyph'));
+  return h('a', { class: 'row-icon', href: `/chain/${a.id}`, 'aria-label': 'Chain details', title: 'This chain: its settings and runs, and Run now, Pause and Delete' }, icon('gear', 'glyph'));
 }
 
 /** A chain on its trigger's row, like a schedule there: its name (what follows, on hover) and how it
@@ -145,19 +145,21 @@ export function chainRuns(a) {
   );
 }
 
-export async function fillChainModal(dialog, id) {
+/** A chain's window. A refresh passes its form back in, so a Pause or a Run now doesn't lose what's being edited. */
+export async function fillChainModal(dialog, id, form = null) {
   const body = dialog.querySelector('.modal-body');
   const [{ chain: a }] = await Promise.all([api(`/chains/${id}`), loadRepos()]);
   if (!dialog.isConnected) return;
+  form = a.can_write ? form || chainForm({ chain: a }) : null;
   if (modalState?.dialog === dialog) {
     modalState.refresh = async () => {
       const top = dialog.scrollTop;
-      await fillChainModal(dialog, id);
+      await fillChainModal(dialog, id, form);
       dialog.scrollTop = top;
     };
   }
   const runsBox = h('div', {}, chainRuns(a));
-  body.replaceChildren(...chainView(a, dialog, runsBox).filter((x) => x != null && x !== false));
+  body.replaceChildren(...chainView(a, dialog, form, runsBox).filter((x) => x != null && x !== false));
   // While a run is going, its steps are read again every few seconds (only the runs: the settings keep what's typed).
   const poll = async () => {
     if (!dialog.isConnected || !dialog.open) return;
@@ -175,7 +177,7 @@ export async function fillChainModal(dialog, id) {
   if (a.runs.some((r) => r.status === 'running')) dialog._poll = setTimeout(poll, 8000);
 }
 
-function chainView(a, dialog, runsBox) {
+function chainView(a, dialog, form, runsBox) {
   const act = (label, fn, cls = '', title = null) =>
     h('button', {
       class: `btn ${cls}`,
@@ -222,7 +224,6 @@ function chainView(a, dialog, runsBox) {
               if (repo) expectRun(repo);
             }
           }, '', `Exectly starts ${trig?.workflow_name}, and the rest follows`),
-        h('a', { class: 'btn', href: `/chain/${a.id}/edit` }, 'Edit'),
         act(a.enabled ? 'Pause' : 'Resume', async () => {
           await api(`/chains/${a.id}`, { method: 'PATCH', body: { enabled: !a.enabled } });
           toast(a.enabled ? 'Paused' : 'Resumed');
@@ -257,6 +258,7 @@ function chainView(a, dialog, runsBox) {
       tile('Last run', last ? pill(...chainRunPill(last)) : 'never', last ? absTime(last.started_at) : ''),
       tile('Succeeded', done.length ? `${done.filter((r) => r.status === 'succeeded').length} of ${done.length}` : '—', done.length ? 'of its latest runs' : 'no finished runs yet'),
     ),
+    form && h('div', { class: 'card' }, h('h2', {}, 'Settings'), form),
     h('h2', {}, 'Runs'),
     runsBox,
   ];
@@ -268,15 +270,8 @@ export async function fillNewChainModal(dialog, params) {
   if (!dialog.isConnected) return;
   const repo = Number(params.get('repo')) ? state.repos.find((r) => r.id === Number(params.get('repo'))) : null;
   const account = repo ? accountOf(repo)?.login : params.get('account') || state.home?.sel.org;
-  dialog.classList.add('chain-modal');
-  body.replaceChildren(chainForm({ account, prefill: { repoId: repo?.id || null, workflowId: Number(params.get('workflow')) || null }, onCancel: () => dialog.close() }));
-}
-
-export async function fillEditChainModal(dialog, id) {
-  const body = dialog.querySelector('.modal-body');
-  const [{ chain }] = await Promise.all([api(`/chains/${id}`), loadRepos()]);
-  if (!dialog.isConnected) return;
-  if (!chain.can_write) return body.replaceChildren(h('div', { class: 'banner warn' }, 'You need write access to every repository it runs in to edit it.'));
-  dialog.classList.add('chain-modal');
-  body.replaceChildren(chainForm({ chain, onCancel: () => navigate(`/chain/${id}`) }));
+  body.replaceChildren(
+    h('div', { class: 'page-head' }, h('h1', {}, 'New chain')),
+    h('div', { class: 'card' }, chainForm({ account, prefill: { repoId: repo?.id || null, workflowId: Number(params.get('workflow')) || null }, onCancel: () => dialog.close() })),
+  );
 }
