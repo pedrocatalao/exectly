@@ -39,7 +39,7 @@ export function buildWorkflowsPane(page) {
     // Under Chained, Activity shows only chain runs (with a chain picked, that chain's, under any of them).
     page.drawRuns(true);
   };
-  /** Show only the schedules with this tag ('' for all again), and the runs of their workflows. */
+  /** Show only the schedules and chains with this tag ('' for all again), and the runs of their workflows. */
   const setTag = (t) => {
     if (t === page.sel.tag) return;
     page.sel = { ...page.sel, tag: t };
@@ -49,19 +49,19 @@ export function buildWorkflowsPane(page) {
     drawWorkflows(true);
     page.drawRuns(true);
   };
-  /** A tag on a schedule's line: a click shows only the schedules that have it, a second click all again. */
+  /** A tag on a schedule's or chain's line: a click shows only what has it, a second click all again. */
   const tagLink = (t) =>
     h('a', {
       class: `stag${sameTag(t, page.sel.tag) ? ' on' : ''}`,
       href: homeHref({ ...page.sel, tag: t }),
-      title: sameTag(t, page.sel.tag) ? 'Show every schedule again' : `Show only the schedules tagged “${t}”`,
+      title: sameTag(t, page.sel.tag) ? 'Show everything again' : `Show only what’s tagged “${t}”`,
       onclick: (ev) => {
         if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.button) return;
         ev.preventDefault();
         setTag(sameTag(t, page.sel.tag) ? '' : t);
       },
     }, t);
-  // The tag picked, next to All and Scheduled, with how many schedules have it; a click clears it.
+  // The tag picked, next to All, Scheduled and Chained, with how many lines have it; a click clears it.
   const tagChip = h('a', { class: 'chip on tag-filter', href: '/', onclick: (ev) => {
     if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.button) return;
     ev.preventDefault();
@@ -71,7 +71,7 @@ export function buildWorkflowsPane(page) {
     tagChip.hidden = !page.sel.tag;
     if (!page.sel.tag) return;
     tagChip.href = homeHref({ ...page.sel, tag: '' });
-    tagChip.title = 'Show every schedule again';
+    tagChip.title = 'Show everything again';
     tagChip.replaceChildren(icon('tag', 'glyph'), page.sel.tag, h('span', { class: 'count' }, String(count)), h('span', { class: 'x', 'aria-hidden': 'true' }, '×'));
   };
   const wfList = h('div', { class: 'wf-list' });
@@ -95,6 +95,8 @@ export function buildWorkflowsPane(page) {
     const repos = shownRepos();
     return page.chains.filter((x) => repos.some((r) => r.id === x.steps[0]?.repo_id));
   };
+  /** With a tag picked, only the schedules and chains that have it (and the workflows they're of). */
+  const tagged = (x) => !page.sel.tag || (x.tags || []).some((t) => sameTag(t, page.sel.tag));
   // Built items per repo, kept until its data, the schedules or the filter change,
   // so an update elsewhere doesn't rebuild (and unfocus) every item.
   const built = new Map();
@@ -104,19 +106,25 @@ export function buildWorkflowsPane(page) {
     const hit = built.get(repo.id);
     if (hit && hit.data === data && hit.key === key) return hit.items;
     const showRepo = !page.sel.repo;
-    // With a tag picked, only the schedules that have it (and the workflows they're of).
-    const tagged = (s) => !page.sel.tag || (s.tags || []).some((t) => sameTag(t, page.sel.tag));
     const mine = page.schedules.filter((s) => s.repo_id === repo.id && tagged(s));
     const schedsOf = (id) => (page.scheduleFor.get(id) || []).filter(tagged);
+    /** The chains a workflow starts. */
+    const startsOf = (id) => (page.chainsFor.get(id) || []).filter((x) => x.i === 0 && x.a.steps[0].repo_id === repo.id && tagged(x.a)).map((x) => x.a);
     let items;
     if (!data) items = page.sel.show === 'chained' ? [] : mine.map((s) => scheduledItem(repo, s, 'loading…', showRepo, tagLink));
     else {
       const known = new Set(data.workflows.map((w) => w.id));
-      const startsChain = (w) => (page.chainsFor.get(w.id) || []).some((x) => x.i === 0 && x.a.steps[0].repo_id === repo.id);
-      const workflows =
-        page.sel.show === 'chained' ? data.workflows.filter(startsChain) : page.sel.show === 'scheduled' || page.sel.tag ? data.workflows.filter((w) => schedsOf(w.id).length) : data.workflows;
+      const { show, tag } = page.sel;
+      const workflows = data.workflows.filter((w) =>
+        show === 'chained' ? startsOf(w.id).length : show === 'scheduled' ? schedsOf(w.id).length : !tag || schedsOf(w.id).length || startsOf(w.id).length,
+      );
       items = [
-        ...workflows.map((w) => workflowItem(repo, w, schedsOf(w.id), showRepo, data.runs, tagLink, page.chainsFor.get(w.id) || [])),
+        ...workflows.map((w) => {
+          const inChains = page.chainsFor.get(w.id) || [];
+          // The tag hides its other lines, but its buttons still go by all it has.
+          const has = { sched: page.scheduleFor.has(w.id), chain: inChains.some((x) => x.i === 0) };
+          return workflowItem(repo, w, schedsOf(w.id), showRepo, data.runs, tagLink, inChains.filter((x) => x.i > 0 || tagged(x.a)), has);
+        }),
         // A schedule whose workflow GitHub no longer lists (deleted or renamed) stays reachable.
         ...(page.sel.show === 'chained' ? [] : mine.filter((s) => !known.has(s.workflow_id)).map((s) => scheduledItem(repo, s, 'GitHub no longer lists this workflow', showRepo, tagLink))),
       ];
@@ -131,6 +139,8 @@ export function buildWorkflowsPane(page) {
         (w?.path || sc?.workflow_path || '').replace('.github/workflows/', ''),
         // Its schedules' tags and inputs, so "prod" or "eu-2" finds them.
         ...scs.flatMap((x) => [...(x.tags || []), ...inputPairs(x)]),
+        // The chains it starts, by name and tags.
+        ...(w ? startsOf(w.id).flatMap((a) => [a.name, ...(a.tags || [])]) : []),
       ]
         .join(' ')
         .toLowerCase();
@@ -142,14 +152,16 @@ export function buildWorkflowsPane(page) {
   };
   const drawWorkflows = (animate = false) => {
     for (const c of showChips) {
-      c.classList.toggle('on', !page.sel.tag && c.dataset.show === page.sel.show);
+      // With a tag picked, All goes without saying; Scheduled or Chained still narrows it.
+      c.classList.toggle('on', c.dataset.show === page.sel.show && !(page.sel.tag && !page.sel.show));
       c.href = homeHref({ ...page.sel, show: c.dataset.show, tag: '' });
     }
     const repos = shownRepos();
     const inRepos = page.schedules.filter((s) => repos.some((r) => r.id === s.repo_id));
     scheduledCount.textContent = String(inRepos.length);
-    chainCount.textContent = String(chainsShown().length);
-    drawTagChip(inRepos.filter((s) => (s.tags || []).some((t) => sameTag(t, page.sel.tag))).length);
+    const chainsHere = chainsShown();
+    chainCount.textContent = String(chainsHere.length);
+    drawTagChip([...(page.sel.show === 'chained' ? [] : inRepos), ...(page.sel.show === 'scheduled' ? [] : chainsHere)].filter(tagged).length);
     const shownErrors = repos.filter((r) => errors.has(r.id));
     wfProblems.replaceChildren(shownErrors.length ? h('div', { class: 'banner warn' }, `Could not read ${shownErrors.length} ${shownErrors.length === 1 ? 'repository' : 'repositories'}: ${errors.get(shownErrors[0].id)}`) : '');
     if (!repos.length) {
@@ -171,7 +183,7 @@ export function buildWorkflowsPane(page) {
     if (!items.length) {
       wfList.replaceChildren();
       return wfBody.replaceChildren(
-        h('p', { class: 'muted pane-empty' }, needle() ? `No workflows match “${page.sel.q.trim()}”.` : page.sel.tag ? `No schedule here is tagged “${page.sel.tag}”.` : progress.busy ? 'Loading workflows…' : page.sel.show === 'scheduled' ? ['Nothing is scheduled here yet. Click ', h('strong', {}, 'Schedule'), ' next to a workflow under ', h('a', { href: homeHref({ ...page.sel, show: '' }) }, 'All'), '.'] : page.sel.show === 'chained' ? ['No workflow here starts a chain yet. Click ', h('strong', {}, 'Chain it'), ' next to a workflow under ', h('a', { href: homeHref({ ...page.sel, show: '' }) }, 'All'), '.'] : 'No workflows here.'),
+        h('p', { class: 'muted pane-empty' }, needle() ? `No workflows match “${page.sel.q.trim()}”.` : page.sel.tag ? `${page.sel.show === 'chained' ? 'No chain' : page.sel.show === 'scheduled' ? 'No schedule' : 'Nothing'} here is tagged “${page.sel.tag}”.` : progress.busy ? 'Loading workflows…' : page.sel.show === 'scheduled' ? ['Nothing is scheduled here yet. Click ', h('strong', {}, 'Schedule'), ' next to a workflow under ', h('a', { href: homeHref({ ...page.sel, show: '' }) }, 'All'), '.'] : page.sel.show === 'chained' ? ['No workflow here starts a chain yet. Click ', h('strong', {}, 'Chain it'), ' next to a workflow under ', h('a', { href: homeHref({ ...page.sel, show: '' }) }, 'All'), '.'] : 'No workflows here.'),
       );
     }
     if (!wfBody.contains(wfList)) {
@@ -279,7 +291,7 @@ function gearLink(s) {
   return h('a', { class: 'row-icon', href: `/s/${s.id}`, 'aria-label': 'Schedule settings', title: 'This schedule: settings, runs and delays' }, icon('gear', 'glyph'));
 }
 
-function workflowItem(repo, w, scheds, showRepo, runs = [], tagLink = null, chainList = []) {
+function workflowItem(repo, w, scheds, showRepo, runs = [], tagLink = null, chainList = [], has = { sched: scheds.length > 0, chain: chainList.some((x) => x.i === 0) }) {
   // Readable files in .github/workflows that this person can push to.
   const canEdit = repo.can_write && w.state === 'active' && w.path.startsWith('.github/workflows/') && w.events.length > 0;
   // Without workflow_dispatch, Run now and Schedule add it first (see withDispatch).
@@ -293,20 +305,20 @@ function workflowItem(repo, w, scheds, showRepo, runs = [], tagLink = null, chai
   const stepOf = chainList.filter((x) => x.i > 0);
   const lines = scheds.length + starts.length > 0;
   // Its first schedule can move GitHub's cron over; later ones start from scratch.
-  const move = ghCron && !scheds.length;
+  const move = ghCron && !has.sched;
   const add =
     canRun &&
     h('a', {
       class: 'row-icon',
-      'aria-label': move ? 'Move GitHub’s cron to Exectly' : scheds.length ? 'Add another schedule' : 'Schedule',
+      'aria-label': move ? 'Move GitHub’s cron to Exectly' : has.sched ? 'Add another schedule' : 'Schedule',
       href: newScheduleHref(repo, w, move ? ghCron : null),
       onclick: (ev) => {
         if (w.dispatchable) return;
         ev.preventDefault();
         withDispatch(repo, w, 'Schedule', () => navigate(newScheduleHref(repo, w, move ? ghCron : null)));
       },
-      title: move ? `Move GitHub’s cron to Exectly: schedule it here, prefilled with ${ghCron.cron} (${ghCron.timezone})` : scheds.length ? 'Add another schedule for this workflow, say with other inputs' : 'Schedule it',
-    }, icon(move ? 'move' : scheds.length ? 'schedule-add' : 'schedule', 'glyph'));
+      title: move ? `Move GitHub’s cron to Exectly: schedule it here, prefilled with ${ghCron.cron} (${ghCron.timezone})` : has.sched ? 'Add another schedule for this workflow, say with other inputs' : 'Schedule it',
+    }, icon(move ? 'move' : has.sched ? 'schedule-add' : 'schedule', 'glyph'));
   const run = canRun && h('button', { class: 'row-icon', type: 'button', 'aria-label': 'Run now', title: 'Run now, on a branch you pick', onclick: () => withDispatch(repo, w, 'Run now', (wf) => openRunDialog(repo, wf)) }, icon('run', 'glyph'));
   // A chain needs only the trigger to finish, so any workflow can start one.
   const chainIt =
@@ -315,9 +327,9 @@ function workflowItem(repo, w, scheds, showRepo, runs = [], tagLink = null, chai
     h('a', {
       class: 'row-icon',
       href: `/chain/new?repo=${repo.id}&workflow=${w.id}`,
-      'aria-label': starts.length ? 'Add another chain' : 'Chain it',
-      title: starts.length ? 'Another chain that starts when this workflow finishes' : 'Chain it: run other workflows when this one finishes',
-    }, icon(starts.length ? 'chain-add' : 'chain', 'glyph'));
+      'aria-label': has.chain ? 'Add another chain' : 'Chain it',
+      title: has.chain ? 'Another chain that starts when this workflow finishes' : 'Chain it: run other workflows when this one finishes',
+    }, icon(has.chain ? 'chain-add' : 'chain', 'glyph'));
   const removeCron = canEdit && w.dispatchable && (() => openEditDialog(repo, w, 'remove_schedule'));
   const where = h(
     'span',
@@ -333,7 +345,7 @@ function workflowItem(repo, w, scheds, showRepo, runs = [], tagLink = null, chai
     // it can't be started from outside) stays here; the "—" for nothing only when nothing starts it.
     [
       where,
-      !scheds.length && (w.crons.length || !starts.length || (!w.dispatchable && !canRun)) && scheduleCell(w, null, canRun, removeCron, tagLink),
+      !has.sched && (w.crons.length || !starts.length || (!w.dispatchable && !canRun)) && scheduleCell(w, null, canRun, removeCron, tagLink),
       stepOf.length > 0 && chainNote(stepOf),
     ],
     [runDots(lastRuns(w, runs)), w.last_run && h('span', { class: 'sub' }, when(w.last_run.created_at), ` · ${eventLabel(w.last_run.event)}`)],
@@ -344,7 +356,7 @@ function workflowItem(repo, w, scheds, showRepo, runs = [], tagLink = null, chai
         scheds.map((s, i) =>
           h('div', { class: 'sched-line' }, h('div', { class: 'wf-info' }, scheduleCell(i === 0 ? w : null, s, canRun, i === 0 && removeCron, tagLink)), itemButtons(null, null, enabledSwitch(s), gearLink(s), trashButton(s, 'schedule'))),
         ),
-        starts.map((a) => h('div', { class: 'sched-line' }, h('div', { class: 'wf-info' }, chainCell(a)), itemButtons(null, null, enabledSwitch(a, `/chains/${a.id}`, 'chain'), chainGear(a), trashButton(a, 'chain')))),
+        starts.map((a) => h('div', { class: 'sched-line' }, h('div', { class: 'wf-info' }, chainCell(a, tagLink)), itemButtons(null, null, enabledSwitch(a, `/chains/${a.id}`, 'chain'), chainGear(a), trashButton(a, 'chain')))),
       ),
   );
 }
