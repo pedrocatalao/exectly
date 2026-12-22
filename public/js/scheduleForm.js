@@ -144,7 +144,7 @@ export function scheduleForm({ schedule, account, prefill = {}, fixed = false, o
   updatePreview();
 
   const accountId = () => (editing ? schedule.account_id : Number(accountSel.value));
-  const notify = notifyPicker(accountId, schedule?.notify);
+  const notify = notifyPicker(accountId, schedule?.notify, ' They also get runs of this workflow you start from Exectly.');
   accountSel.addEventListener('change', notify.redraw);
   const tags = tagsField(schedule?.tags || [], accountId);
 

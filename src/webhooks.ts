@@ -6,6 +6,7 @@ import { resumeAccount } from './dispatcher.ts';
 import type { Env } from './env.ts';
 import { type GhRun, publishRun, toRun } from './live.ts';
 import { EVENT_BIT, type NotifyEvent, conclusionEvent, notifySchedules } from './notify.ts';
+import { announceByHand } from './runsByHand.ts';
 import { HttpError, hexToBytes, hmacSha256, json, timingSafeEqual } from './util.ts';
 
 interface InstallationEvent {
@@ -107,12 +108,15 @@ async function onWorkflowRun(env: Env, e: WorkflowRunEvent): Promise<void> {
   if (e.action !== 'in_progress' && e.action !== 'completed') return;
   // A step of a chain: record it, and once it's done, start the next step or finish.
   // Any other finished run may be a chain's trigger.
+  let ofChain = false;
   try {
-    if (await onStepRun(env, r, e.action === 'completed')) return;
-    if (e.action === 'completed') await onRunFinished(env, e.repository.id, r);
+    ofChain = await onStepRun(env, r, e.action === 'completed');
+    if (!ofChain && e.action === 'completed') await onRunFinished(env, e.repository.id, r);
   } catch (err) {
     console.error('chain step', err);
   }
+  await announceByHand(env, r, e.repository.full_name, e.action === 'completed');
+  if (ofChain) return;
   // Only runs we dispatched have a row; for every other run this matches nothing.
   const row = await env.DB.prepare(
     `UPDATE runs SET status = ?, conclusion = ?, html_url = COALESCE(html_url, ?),

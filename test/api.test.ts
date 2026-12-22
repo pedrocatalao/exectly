@@ -3,6 +3,7 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { seal } from '../src/util.ts';
 import { NOW, type World, account, schedule, signedIn, userCanSee, world } from './support/harness.ts';
 
 /** Signed in as pat, who can read acme/site (10) and push to acme/app (11); acme/secret (12) is hidden. */
@@ -241,4 +242,73 @@ test('a chain’s channels are saved, must be its account’s, and lock for peop
   w.db.db.prepare(`UPDATE chains SET steps_json = json_set(steps_json, '$[1].repo_id', 11)`).run();
   assert.equal((await w.request(`/api/destinations/${mine}`, { method: 'DELETE', cookie: w.cookie })).status, 200);
   assert.deepEqual(w.db.rows(`SELECT * FROM chain_notify`), []);
+});
+
+test('a run started from Exectly posts to the channels of its workflow’s schedules, once each', async (t) => {
+  const w = await setup(t);
+  appWorkflows(w);
+  const channel = async (id: number) => {
+    w.db.db
+      .prepare(`INSERT INTO destinations (id, account_id, kind, name, url_sealed, url_hint, created_by, created_at, updated_by, updated_at) VALUES (?, 100, 'slack', 'c', ?, '', 1, 0, 1, 0)`)
+      .run(id, await seal('session-secret', `https://hooks.slack.com/services/T/B/${id}`));
+    w.github.on(`POST https://hooks.slack.com/services/T/B/${id}`, (c) => (posts.push(`${id} ${(c.body as { text: string }).text.split('\n')[0]}`), new Response('ok')));
+  };
+  const posts: string[] = [];
+  await channel(1);
+  await channel(2);
+  const notify = (scheduleId: number, destination: number, started: number, succeeded: number, failed: number) =>
+    w.db.db.prepare(`INSERT INTO schedule_notify (schedule_id, destination_id, on_started, on_succeeded, on_failed) VALUES (?, ?, ?, ?, ?)`).run(scheduleId, destination, started, succeeded, failed);
+  const app = { repo_id: 11, repo: 'app', next_run_at: NOW + 3_600_000 };
+  const [morning, evening, other] = [schedule(w, app), schedule(w, app), schedule(w, { ...app, workflow_id: 99 })];
+  notify(morning, 1, 1, 0, 0);
+  notify(evening, 1, 1, 1, 0); // the same channel: what either has it get, once
+  notify(other, 2, 1, 1, 1); // another workflow's
+
+  let run = 9000;
+  w.github
+    .on('POST /app/installations/*/access_tokens', { token: 'installation-token', expires_at: new Date(NOW + 3_600_000).toISOString() })
+    .on('POST /repos/acme/app/actions/workflows/55/dispatches', () => Response.json({ workflow_run_id: ++run, run_url: '', html_url: '' }));
+  const event = (id: number, action: string, conclusion: string | null = null) =>
+    w.webhook('workflow_run', {
+      action,
+      repository: { id: 11, full_name: 'acme/app', owner: { id: 100 } },
+      workflow_run: {
+        id, workflow_id: 55, name: 'Deploy', display_title: 'Deploy', event: 'workflow_dispatch', status: action, conclusion, head_branch: 'main', html_url: 'https://github.com/x', run_number: 7, run_attempt: 1,
+        created_at: new Date(NOW).toISOString(), run_started_at: new Date(NOW).toISOString(), updated_at: new Date(NOW + 60_000).toISOString(), head_repository: { id: 11 },
+      },
+    });
+  const login = w.db.rows<{ login: string }>(`SELECT login FROM users WHERE id = 1`)[0].login;
+  const play = async () => {
+    assert.equal((await w.request('/api/repos/11/workflows/55/dispatch', { cookie: w.cookie, json: { inputs: {} } })).status, 200);
+    return run;
+  };
+
+  // The workflow's own Run now.
+  const first = await play();
+  for (const action of ['in_progress', 'in_progress']) await event(first, action);
+  for (const action of ['completed', 'completed']) await event(first, action, 'success');
+  assert.deepEqual(posts.splice(0), [`1 ▶️ *Deploy* started by ${login}`, '1 ✅ *Deploy* succeeded']);
+
+  // Its in_progress never came; and the failure isn't ticked.
+  await event(await play(), 'completed', 'failure');
+  assert.deepEqual(posts.splice(0), [`1 ▶️ *Deploy* started by ${login}`]);
+
+  // The same workflow run from GitHub posts nothing.
+  await event(8888, 'in_progress');
+  await event(8888, 'completed', 'success');
+  assert.deepEqual(posts, []);
+
+  // A chain's Run now: its trigger posts to the schedules' channels, though the chain itself never posts it.
+  const res = await w.request('/api/chains', { cookie: w.cookie, json: { account_id: 100, name: 'C', steps: [{ repo_id: 11, workflow_id: 55 }, { repo_id: 11, workflow_id: 55, parent: 0, when: 'failure' }], notify: [{ destination_id: 2, events: ['started', 'succeeded', 'failed'] }] } });
+  const { chain } = (await res.json()) as { chain: { id: number } };
+  assert.equal((await w.request(`/api/chains/${chain.id}/run`, { method: 'POST', cookie: w.cookie })).status, 200);
+  await event(run, 'in_progress');
+  await event(run, 'completed', 'success');
+  assert.deepEqual(posts.splice(0), [`1 ▶️ *Deploy* started by ${login}`, '1 ✅ *Deploy* succeeded']);
+  assert.deepEqual(w.db.rows(`SELECT * FROM runs_by_hand`), []);
+
+  // Without a channel on any of its schedules, there's nothing to remember.
+  w.db.db.prepare(`DELETE FROM schedule_notify`).run();
+  await play();
+  assert.deepEqual(w.db.rows(`SELECT * FROM runs_by_hand`), []);
 });

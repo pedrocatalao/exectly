@@ -7,6 +7,7 @@
 import { type NextAction, type RunStatus, type Step, type StepResult, nextAction, nextStep } from './chains.ts';
 import { type StepProblem, announceProblem, announceStep, stepContext } from './chainNotify.ts';
 import type { Env } from './env.ts';
+import { rememberByHand } from './runsByHand.ts';
 import { GitHubError, dispatchWorkflow, gh, installationToken } from './github.ts';
 import type { GhRun } from './live.ts';
 
@@ -138,11 +139,11 @@ export async function onRunFinished(env: Env, repoId: number, r: GhRun): Promise
 /** Do whatever the run needs next: start its next step, or finish it. Returns the step, if it couldn't be started. */
 export async function advance(env: Env, runId: number): Promise<StepProblem | null> {
   const run = await env.DB.prepare(
-    `SELECT r.id, r.status, r.steps_json, a.account_id
+    `SELECT r.id, r.status, r.steps_json, r.started_by, a.account_id
        FROM chain_runs r JOIN chains a ON a.id = r.chain_id WHERE r.id = ?`,
   )
     .bind(runId)
-    .first<{ id: number; status: string; steps_json: string; account_id: number }>();
+    .first<{ id: number; status: string; steps_json: string; started_by: string | null; account_id: number }>();
   if (!run || run.status !== 'running') return null;
   const steps = parseSteps(run.steps_json);
   const rows = await env.DB.prepare(`SELECT * FROM chain_steps WHERE run_id = ? ORDER BY step`).bind(runId).all<StepRow>();
@@ -161,7 +162,7 @@ export async function advance(env: Env, runId: number): Promise<StepProblem | nu
     await finish(env, runId, next.status, null);
     return null;
   }
-  return dispatchStep(env, runId, next.step, steps[next.step], run.account_id);
+  return dispatchStep(env, runId, next.step, steps[next.step], run.account_id, run.started_by);
 }
 
 async function finish(env: Env, runId: number, status: RunStatus, error: string | null): Promise<void> {
@@ -175,7 +176,7 @@ async function finish(env: Env, runId: number, status: RunStatus, error: string 
  * same webhook finds it taken and starts nothing. Returns it if it couldn't be
  * started: that's announced by the caller, after the step before it.
  */
-async function dispatchStep(env: Env, runId: number, index: number, step: Step, accountId: number): Promise<StepProblem | null> {
+async function dispatchStep(env: Env, runId: number, index: number, step: Step, accountId: number, startedBy: string | null): Promise<StepProblem | null> {
   const claimed = await env.DB.prepare(
     `INSERT INTO chain_steps (run_id, step, dispatched_at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING RETURNING id`,
   )
@@ -212,6 +213,8 @@ async function dispatchStep(env: Env, runId: number, index: number, step: Step, 
   )
     .bind(status || (error ? 0 : 200), error, runIdOnGitHub, htmlUrl, error ? null : 'queued', Date.now(), claimed.id)
     .run();
+  // The trigger, from the chain's Run now: its schedules' channels hear of it, not the chain's.
+  if (!error && index === 0 && startedBy) await rememberByHand(env, runIdOnGitHub, step.repo_id, step.workflow_id, startedBy);
   if (!error) return null;
   await finish(env, runId, 'failed', `${index === 0 ? 'The trigger' : `Step ${index + 1}`}: ${error}`);
   return { runId, step: index, ...(problem ?? { problem: 'start', why: error }) };
