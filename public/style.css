@@ -697,8 +697,14 @@ main:has(> .home) { padding: 1rem 1.25rem 0.6rem; }
 .top-search { min-width: 0; }
 .search-box .glyph { position: absolute; left: 0.6rem; top: 50%; transform: translateY(-50%); color: var(--muted); pointer-events: none; }
 .search-box .glyph svg { width: 15px; height: 15px; }
-.search-box input.search { padding: 0.42rem 2rem 0.42rem 2rem; font-size: 0.88rem; border-radius: 9px; }
-.search-box input.search::-webkit-search-cancel-button { cursor: pointer; }
+.search-box input.search { padding: 0.42rem 0.6rem 0.42rem 2rem; font-size: 0.88rem; border-radius: 9px; }
+/* A thin ×, as far from its edge as the magnifier is from the other. */
+.search-box input.search::-webkit-search-cancel-button {
+  appearance: none; -webkit-appearance: none; width: 15px; height: 15px; margin: 0 0 0 0.5rem; cursor: pointer; background: var(--muted);
+  --x: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round'%3E%3Cpath d='M6 6l12 12M18 6L6 18'/%3E%3C/svg%3E") center / contain no-repeat;
+  -webkit-mask: var(--x); mask: var(--x);
+}
+.search-box input.search::-webkit-search-cancel-button:hover { background: var(--text); }
 
 /* Middle: workflows, each a card holding its schedule and chain lines, so it's clear where one ends. */
 .wf-list { padding: 0.55rem 0.55rem 0.05rem; }
