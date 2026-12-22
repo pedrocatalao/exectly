@@ -94,6 +94,7 @@ const ICONS = {
   // Workflow row buttons.
   run: '<path d="M8.5 5.5v13l10-6.5z"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
+  dots: '<path d="M5 12h.01M12 12h.01M19 12h.01"/>',
   bolt: '<path d="M13 3v7h6l-8 11v-7H5l8-11z"/>',
   up: '<path d="M6 15l6-6 6 6"/>',
   down: '<path d="M6 9l6 6 6-6"/>',

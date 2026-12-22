@@ -1045,6 +1045,22 @@ a.flow-job { text-decoration: none; }
 .add-lane:hover { border-style: solid; border-color: currentColor; }
 .seg button:disabled { opacity: 0.35; cursor: default; }
 
+/* a step that isn't connected, and the button on a line */
+.flow-graph.edit .flow-job.loose { border-style: dashed; background: transparent; }
+.flow-graph.edit .flow-job.loose .name { color: var(--muted); }
+.flow-add.line { border-style: solid; }
+.flow-graph.edit .flow-job { padding-right: 0.9rem; } /* clear of the (+) on its edge */
+.add-menu { transform: scale(calc(1 / var(--fit, 1))); transform-origin: 0 0; }
+.add-connect { display: grid; gap: 0.3rem; min-width: 13rem; }
+.add-lanes { display: flex; gap: 0.3rem; margin-bottom: 0.15rem; }
+.add-lanes .add-lane { flex: 1; white-space: nowrap; }
+.add-lane.on { border-style: solid; border-color: currentColor; }
+.add-item { display: grid; padding: 0.3rem 0.45rem; border: 0; border-radius: 6px; background: none; color: var(--text); font: inherit; font-size: 0.82rem; text-align: left; white-space: nowrap; cursor: pointer; }
+.add-item:hover, .add-item:focus-visible { background: var(--surface-2); }
+.add-item .ok { color: var(--good); }
+.add-item .bad { color: var(--bad); }
+.add-item .either { color: var(--info); }
+
 /* the form: steps, each with its workflow picker */
 .chain-step { border: 1px solid var(--border); border-radius: 10px; padding: 0.6rem 0.75rem; background: var(--surface); }
 .chain-step-head { display: flex; align-items: center; flex-wrap: wrap; gap: 0.4rem 0.75rem; margin-bottom: 0.5rem; min-height: 1.9rem; } /* as tall as a step's condition and Remove, so the trigger's fields sit at the same height */

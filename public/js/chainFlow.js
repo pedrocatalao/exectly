@@ -26,6 +26,8 @@ export function chainStepState(steps, i, runStatus) {
   return ['skip', above?.[1] === 'not needed' ? 'not needed' : 'not run'];
 }
 
+const RESULT_WORD = { success: 'succeeds', failure: 'fails', always: 'either way' };
+
 /** Box size and spacing of a chain's flow, in px: the run flow's boxes, a little taller for a second line. */
 const CHAIN_FLOW = { w: 156, h: 40, gx: 56, gy: 14, pad: 14 };
 
@@ -56,7 +58,7 @@ export function chainFlow(steps, runStatus = null, edit = null) {
   const state = (i) => (runStatus ? chainStepState(steps, i, runStatus) : ['idle', '']);
   const pos = (i) => ({ x: F.pad + col[i] * (F.w + F.gx), y: F.pad + row[i] * (F.h + F.gy) });
   const shown = steps.map((_, i) => i).filter((i) => col[i] !== undefined);
-  const width = Math.max(...shown.map((i) => pos(i).x)) + F.w + F.pad + (edit ? 34 : 0);
+  const width = Math.max(...shown.map((i) => pos(i).x)) + F.w + F.pad + (edit ? 10 : 0);
   const height = Math.max(...shown.map((i) => pos(i).y)) + F.h + F.pad + (edit ? 8 : 0);
   const NS = 'http://www.w3.org/2000/svg';
   const svg = document.createElementNS(NS, 'svg');
@@ -65,6 +67,7 @@ export function chainFlow(steps, runStatus = null, edit = null) {
   svg.setAttribute('height', String(height));
   for (const k of shown.slice(1)) {
     const st = steps[k];
+    if (st.cut) continue; // editing: drawn beside that step, not connected to it
     const p = pos(st.parent);
     const q = pos(k);
     const [x1, y1, x2, y2] = [p.x + F.w, p.y + F.h / 2, q.x, q.y + F.h / 2];
@@ -73,29 +76,72 @@ export function chainFlow(steps, runStatus = null, edit = null) {
     const waiting = runStatus && state(k)[0] === 'wait';
     const line = document.createElementNS(NS, 'path');
     line.setAttribute('d', y1 === y2 ? `M${x1} ${y1} L${x2} ${y2}` : `M${x1} ${y1} C${mx} ${y1} ${mx} ${y2} ${x2} ${y2}`);
-    line.setAttribute('class', `${WHEN_LANE[st.when]}${off ? ' off' : ''}${waiting ? ' waiting' : ''}`);
+    line.setAttribute('class', `${WHEN_LANE[st.when]}${off ? ' off' : ''}${waiting || st.loose ? ' waiting' : ''}`);
     svg.append(line);
     // The condition, on the line where it arrives (the straight "succeeds" line needs no word).
     if (st.when !== 'success' || y1 !== y2) {
       const t = document.createElementNS(NS, 'text');
       // Under the line: a branch comes down from above, so the curve stays clear of it.
       t.setAttribute('x', String(x2 - 4));
-      t.setAttribute('y', String(y1 === y2 ? y2 - 5 : y2 + 13));
+      t.setAttribute('y', String(y1 === y2 ? y2 - (edit ? 14 : 5) : y2 + 13));
       t.setAttribute('text-anchor', 'end');
       t.setAttribute('class', `${WHEN_LANE[st.when]}${off ? ' off' : ''}`);
-      t.textContent = { success: 'succeeds', failure: 'fails', always: 'either way' }[st.when];
+      t.textContent = RESULT_WORD[st.when];
       svg.append(t);
     }
   }
   if (edit) {
     const graph = h('div', { class: 'flow-graph edit', style: `width:${width}px;height:${height}px` }, svg);
-    let menu = null;
+    let menu = null; // { box, button }
     const closeMenu = () => {
-      menu?.remove();
+      menu?.box.remove();
+      menu?.button.classList.remove('open');
       menu = null;
       document.removeEventListener('pointerdown', outside, true);
     };
-    const outside = (ev) => !menu?.contains(ev.target) && !ev.target.closest?.('.flow-add') && closeMenu();
+    const outside = (ev) => !menu?.box.contains(ev.target) && !menu?.button.contains(ev.target) && closeMenu();
+    /** Open a menu under its button, or close it; `fill` gives what's in it. */
+    const toggleMenu = (button, x, y, fill) => {
+      const again = menu?.button === button;
+      closeMenu();
+      if (again) return;
+      const box = h('div', { class: 'add-menu', style: `left:${x}px;top:${y}px` }, fill());
+      menu = { box, button };
+      button.classList.add('open');
+      graph.append(box);
+      // Kept inside the window it's in; the flow may be drawn smaller than its own px.
+      const k = Number(graph.style.getPropertyValue('--fit')) || 1;
+      const room = (graph.closest('dialog') || document.documentElement).getBoundingClientRect();
+      const at = box.getBoundingClientRect();
+      box.style.left = `${x - Math.max(0, at.right - room.right + 8) / k}px`;
+      box.style.top = `${y - Math.max(0, at.bottom - room.bottom + 8) / k}px`;
+      box.querySelector('button')?.focus();
+      document.addEventListener('pointerdown', outside, true);
+    };
+    const item = (label, act, sub = null) => h('button', { type: 'button', class: 'add-item', onclick: () => (closeMenu(), act()) }, label, sub);
+    graph.addEventListener('keydown', (ev) => {
+      if (ev.key !== 'Escape' || !menu) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      menu.button.focus();
+      closeMenu();
+    });
+    // Each line has a button in its middle: insert a step there, or cut it.
+    for (const k of shown.slice(1)) {
+      const st = steps[k];
+      if (st.cut) continue;
+      const p = pos(st.parent);
+      const [bx, by] = [p.x + F.w + F.gx / 2 - 10, (p.y + pos(k).y + F.h) / 2 - 10];
+      const button = h('button', {
+        type: 'button',
+        class: 'flow-add line',
+        style: `left:${bx}px;top:${by}px`,
+        title: 'Insert a step here, or disconnect',
+        'aria-label': `The line to ${st.workflow_name || 'the next step'}: insert a step, or disconnect`,
+        onclick: () => toggleMenu(button, bx, by + 24, () => [edit.canAdd && item('Insert a step here', () => edit.onInsert(k)), item('Disconnect', () => edit.onCut(k))]),
+      }, icon('dots', 'glyph'));
+      graph.append(button);
+    }
     for (const i of shown) {
       const st = steps[i];
       const { x, y } = pos(i);
@@ -104,9 +150,9 @@ export function chainFlow(steps, runStatus = null, edit = null) {
           'button',
           {
             type: 'button',
-            class: `flow-job idle${st.empty ? ' empty' : ''}${i === edit.selected ? ' picked' : ''}`,
+            class: `flow-job idle${st.empty ? ' empty' : ''}${st.loose ? ' loose' : ''}${i === edit.selected ? ' picked' : ''}`,
             style: `left:${x}px;top:${y}px;width:${F.w}px;height:${F.h}px`,
-            title: st.empty ? 'Pick a workflow for this step' : `${st.workflow_name} · ${st.repo}: edit this step`,
+            title: st.empty ? 'Pick a workflow for this step' : `${st.workflow_name} · ${st.repo}: ${st.loose ? 'not connected' : 'edit this step'}`,
             onclick: () => edit.onSelect(i),
           },
           icon(i === 0 ? 'bolt' : 'st-job', 'st'),
@@ -114,31 +160,44 @@ export function chainFlow(steps, runStatus = null, edit = null) {
         ),
       );
       const free = edit.free(i);
-      if (!free.length) continue;
-      // Right of the step: level with it if nothing follows it yet, else just under its line out.
-      const leaf = !chainChildren(steps, i).length;
-      const px = x + F.w + 9;
-      const py = leaf ? y + F.h / 2 - 10 : y + F.h / 2 + 8;
-      graph.append(
-        h('button', {
-          type: 'button',
-          class: 'flow-add',
-          style: `left:${px}px;top:${py}px`,
-          title: 'Add a step after this one',
-          'aria-label': 'Add a step after this one',
-          onclick: () => {
-            closeMenu();
-            menu = h(
-              'div',
-              { class: 'add-menu', style: `left:${px}px;top:${py + 24}px` },
-              h('span', { class: 'sub' }, 'Runs when this step'),
-              free.map((w) => h('button', { type: 'button', class: `add-lane ${WHEN_LANE[w]}`, onclick: () => (closeMenu(), edit.onAdd(i, w)) }, { success: 'succeeds', failure: 'fails', always: 'either way' }[w])),
-            );
-            graph.append(menu);
-            document.addEventListener('pointerdown', outside, true);
-          },
-        }, icon('plus', 'glyph')),
-      );
+      const pieces = edit.connectable(i);
+      if (!free.length || (!edit.canAdd && !pieces.length)) continue;
+      // On the step's right edge, half in and half out.
+      const px = x + F.w - 10;
+      const py = y + F.h / 2 - 10;
+      const lane = (w, props) => h('button', { type: 'button', class: `add-lane ${WHEN_LANE[w]}`, ...props }, RESULT_WORD[w]);
+      const heading = h('span', { class: 'sub' }, 'Runs when this step');
+      // With loose pieces around: when it runs, then a new step or one of them. A piece keeps the result
+      // it ran on before, unless that one is taken here or another is picked.
+      const connectMenu = () => {
+        let picked = null;
+        const box = h('div', { class: 'add-connect' });
+        const fill = () => {
+          const when = picked || free[0];
+          box.replaceChildren(
+            heading,
+            h('div', { class: 'add-lanes' }, free.map((w) => lane(w, { class: `add-lane ${WHEN_LANE[w]}${w === when ? ' on' : ''}`, 'aria-pressed': String(w === when), onclick: () => ((picked = w), fill(), box.querySelector('.add-lane.on').focus()) }))),
+            ...(edit.canAdd ? [item('New step…', () => edit.onAdd(i, when))] : []),
+            h('span', { class: 'sub' }, 'Connect'),
+            ...pieces.map((piece) => {
+              const w = !picked && free.includes(piece.when) ? piece.when : when;
+              return item(`${piece.name}${piece.more ? ` and ${piece.more} after it` : ''}`, () => edit.onConnect(i, piece.k, w), h('span', { class: `sub ${WHEN_LANE[w]}` }, { success: 'if it succeeds', failure: 'if it fails', always: 'either way' }[w]));
+            }),
+          );
+        };
+        fill();
+        return box;
+      };
+      const label = pieces.length ? 'Add or connect a step after this one' : 'Add a step after this one';
+      const add = h('button', {
+        type: 'button',
+        class: 'flow-add',
+        style: `left:${px}px;top:${py}px`,
+        title: label,
+        'aria-label': label,
+        onclick: () => toggleMenu(add, px, py + 24, () => (pieces.length ? connectMenu() : [heading, free.map((w) => lane(w, { onclick: () => (closeMenu(), edit.onAdd(i, w)) }))])),
+      }, icon('plus', 'glyph'));
+      graph.append(add);
     }
     return graph;
   }
