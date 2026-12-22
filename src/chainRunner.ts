@@ -5,6 +5,7 @@
 // the App, so GitHub shows exectly-at[bot].
 
 import { type NextAction, type RunStatus, type Step, type StepResult, nextAction, nextStep } from './chains.ts';
+import { type StepProblem, announceProblem, announceStep, stepContext } from './chainNotify.ts';
 import type { Env } from './env.ts';
 import { GitHubError, dispatchWorkflow, gh, installationToken } from './github.ts';
 import type { GhRun } from './live.ts';
@@ -126,22 +127,23 @@ export async function onRunFinished(env: Env, repoId: number, r: GhRun): Promise
       .bind(run.id, Date.parse(r.created_at) || now, r.id, r.html_url, r.conclusion, r.run_started_at ? Date.parse(r.run_started_at) : null, Date.parse(r.updated_at) || now)
       .run();
     try {
-      await advance(env, run.id);
+      const refused = await advance(env, run.id);
+      if (refused) await announceProblem(env, refused);
     } catch (e) {
       console.error('chain start', a.id, e);
     }
   }
 }
 
-/** Do whatever the run needs next: start its next step, or finish it. */
-export async function advance(env: Env, runId: number): Promise<void> {
+/** Do whatever the run needs next: start its next step, or finish it. Returns the step, if it couldn't be started. */
+export async function advance(env: Env, runId: number): Promise<StepProblem | null> {
   const run = await env.DB.prepare(
     `SELECT r.id, r.status, r.steps_json, a.account_id
        FROM chain_runs r JOIN chains a ON a.id = r.chain_id WHERE r.id = ?`,
   )
     .bind(runId)
     .first<{ id: number; status: string; steps_json: string; account_id: number }>();
-  if (!run || run.status !== 'running') return;
+  if (!run || run.status !== 'running') return null;
   const steps = parseSteps(run.steps_json);
   const rows = await env.DB.prepare(`SELECT * FROM chain_steps WHERE run_id = ? ORDER BY step`).bind(runId).all<StepRow>();
   const results: StepResult[] = [];
@@ -154,9 +156,12 @@ export async function advance(env: Env, runId: number): Promise<void> {
     };
   }
   const next: NextAction = nextAction(steps, results);
-  if (next.kind === 'wait') return;
-  if (next.kind === 'finish') return finish(env, runId, next.status, null);
-  await dispatchStep(env, runId, next.step, steps[next.step], run.account_id);
+  if (next.kind === 'wait') return null;
+  if (next.kind === 'finish') {
+    await finish(env, runId, next.status, null);
+    return null;
+  }
+  return dispatchStep(env, runId, next.step, steps[next.step], run.account_id);
 }
 
 async function finish(env: Env, runId: number, status: RunStatus, error: string | null): Promise<void> {
@@ -167,18 +172,20 @@ async function finish(env: Env, runId: number, status: RunStatus, error: string 
 
 /**
  * Dispatch one step. Its row is claimed first, so a second delivery of the
- * same webhook finds it taken and starts nothing.
+ * same webhook finds it taken and starts nothing. Returns it if it couldn't be
+ * started: that's announced by the caller, after the step before it.
  */
-async function dispatchStep(env: Env, runId: number, index: number, step: Step, accountId: number): Promise<void> {
+async function dispatchStep(env: Env, runId: number, index: number, step: Step, accountId: number): Promise<StepProblem | null> {
   const claimed = await env.DB.prepare(
     `INSERT INTO chain_steps (run_id, step, dispatched_at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING RETURNING id`,
   )
     .bind(runId, index, Date.now())
     .first<{ id: number }>();
-  if (!claimed) return;
+  if (!claimed) return null;
 
   let status = 0;
   let error: string | null = null;
+  let problem: Pick<StepProblem, 'problem' | 'why'> | null = null;
   let runIdOnGitHub: number | null = null;
   let htmlUrl: string | null = null;
   const installation = await installationOf(env, accountId);
@@ -190,7 +197,11 @@ async function dispatchStep(env: Env, runId: number, index: number, step: Step, 
       ({ status, error } = r);
       runIdOnGitHub = r.runId;
       htmlUrl = r.htmlUrl;
-      if (!error && !runIdOnGitHub) error = 'GitHub started it but didn’t say which run, so Exectly can’t follow it';
+      if (error && status) problem = { problem: 'start', why: `GitHub refused it (${status}): ${error}` };
+      if (!error && !runIdOnGitHub) {
+        error = 'GitHub started it but didn’t say which run, so Exectly can’t follow it';
+        problem = { problem: 'follow', why: 'GitHub didn’t say which run it started' };
+      }
     } catch (e) {
       status = e instanceof GitHubError ? e.status : 0;
       error = `Could not get an installation token: ${e instanceof Error ? e.message : String(e)}`;
@@ -201,12 +212,14 @@ async function dispatchStep(env: Env, runId: number, index: number, step: Step, 
   )
     .bind(status || (error ? 0 : 200), error, runIdOnGitHub, htmlUrl, error ? null : 'queued', Date.now(), claimed.id)
     .run();
-  if (error) await finish(env, runId, 'failed', `${index === 0 ? 'The trigger' : `Step ${index + 1}`}: ${error}`);
+  if (!error) return null;
+  await finish(env, runId, 'failed', `${index === 0 ? 'The trigger' : `Step ${index + 1}`}: ${error}`);
+  return { runId, step: index, ...(problem ?? { problem: 'start', why: error }) };
 }
 
 /**
  * A GitHub run changed (from the webhook or the per-minute check). If an
- * chain dispatched it, record it and, once it's done, go on. Returns
+ * chain dispatched it, record it, go on once it's done, and post it to the chain's channels. Returns
  * whether a chain dispatched it: such a run never triggers a chain.
  */
 export async function onStepRun(env: Env, r: GhRun, completed: boolean): Promise<boolean> {
@@ -214,12 +227,20 @@ export async function onStepRun(env: Env, r: GhRun, completed: boolean): Promise
     `UPDATE chain_steps SET status = ?, conclusion = ?, html_url = COALESCE(html_url, ?),
             started_at = COALESCE(started_at, ?), completed_at = ?
       WHERE workflow_run_id = ? AND triggered = 0 AND status IS NOT 'completed'
-      RETURNING run_id`,
+      RETURNING run_id, step, started_at, completed_at`,
   )
     .bind(r.status, r.conclusion, r.html_url, r.run_started_at ? Date.parse(r.run_started_at) : null, completed ? Date.parse(r.updated_at) : null, r.id)
-    .first<{ run_id: number }>();
+    .first<{ run_id: number; step: number; started_at: number | null; completed_at: number | null }>();
   if (row) {
-    if (completed) await advance(env, row.run_id);
+    // Read before going on, which may finish the run. The next step isn't kept waiting for the posts.
+    const about = await stepContext(env, row.run_id, row.step).catch((e) => (console.error('notify failed', e), null));
+    let refused: StepProblem | null = null;
+    try {
+      if (completed) refused = await advance(env, row.run_id);
+    } finally {
+      if (about) await announceStep(env, about, r, row.started_at && row.completed_at ? (row.completed_at - row.started_at) / 1000 : null);
+    }
+    if (refused) await announceProblem(env, refused);
     return true;
   }
   // Already recorded (a second delivery), or not ours.
@@ -228,12 +249,14 @@ export async function onStepRun(env: Env, r: GhRun, completed: boolean): Promise
 
 /** Every minute: give up on runs going far too long, and ask GitHub about steps that have been quiet a while. */
 export async function tickChains(env: Env, now: number): Promise<void> {
-  await env.DB.prepare(
-    `UPDATE chain_runs SET status = 'failed', error = 'Gave up: still running after 3 days', completed_at = ?
-      WHERE status = 'running' AND started_at < ?`,
+  const over = await env.DB.prepare(
+    `UPDATE chain_runs SET status = 'failed', error = 'Gave up: still running after 3 days', completed_at = ?1
+      WHERE id IN (SELECT id FROM chain_runs WHERE status = 'running' AND started_at < ?2 ORDER BY id LIMIT ?3)
+      RETURNING id, (SELECT MAX(step) FROM chain_steps WHERE run_id = chain_runs.id AND status IS NOT 'completed') AS step`,
   )
-    .bind(now, now - RUN_TIMEOUT_MS)
-    .run();
+    .bind(now, now - RUN_TIMEOUT_MS, MAX_CHECKS_PER_TICK)
+    .all<{ id: number; step: number | null }>();
+  for (const o of over.results) if (o.step !== null) await announceProblem(env, { runId: o.id, step: o.step, problem: 'follow', why: 'it was still running after 3 days' });
   await checkQuietSteps(env, now);
 }
 
@@ -251,6 +274,7 @@ export async function cancelChainRun(env: Env, chainId: number, by: string): Pro
 async function failStep(env: Env, stepId: number, runId: number, step: number, why: string): Promise<void> {
   await env.DB.prepare(`UPDATE chain_steps SET error = ? WHERE id = ?`).bind(why, stepId).run();
   await finish(env, runId, 'failed', `Step ${step + 1}: ${why}`);
+  await announceProblem(env, { runId, step, problem: 'follow', why });
 }
 
 async function checkQuietSteps(env: Env, now: number): Promise<void> {
@@ -262,7 +286,10 @@ async function checkQuietSteps(env: Env, now: number): Promise<void> {
   )
     .bind(now - LOST_DISPATCH_MS)
     .all<{ run_id: number; step: number }>();
-  for (const l of lost.results) await finish(env, l.run_id, 'failed', `Step ${l.step + 1}: Exectly stopped before it could start it`);
+  for (const l of lost.results) {
+    await finish(env, l.run_id, 'failed', `Step ${l.step + 1}: Exectly stopped before it could start it`);
+    await announceProblem(env, { runId: l.run_id, step: l.step, problem: 'start', why: 'Exectly stopped before it could start it' });
+  }
 
   const quiet = await env.DB.prepare(
     `SELECT st.id, st.run_id, st.workflow_run_id, a.account_id, r.steps_json, st.step

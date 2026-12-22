@@ -1,12 +1,12 @@
-// Notification channels (Slack, Google Chat) and the picker on a schedule.
+// Notification channels (Slack, Google Chat) and the picker on a schedule or a chain.
 
 import { MAX_NAME } from '../shared/rules.js';
 import { api, h, icon, state, toast } from './core.js';
 import { rel } from './format.js';
 import { loadRepos } from './scheduleForm.js';
 
-// Slack and Google Chat channels, per account. Each schedule picks its own in
-// its settings, and what it posts there.
+// Slack and Google Chat channels, per account. Each schedule and each chain
+// picks its own in its settings, and what it posts there.
 
 const KINDS = { slack: 'Slack', gchat: 'Google Chat' };
 
@@ -20,6 +20,8 @@ const KIND_HELP = {
   slack: 'In Slack, add an incoming webhook to the channel (an app with Incoming Webhooks turned on) and paste its URL.',
   gchat: 'In Google Chat, open the space, then Apps & integrations → Webhooks → Add webhook, and paste its URL.',
 };
+
+const counted = (n, what) => `${n} ${what}${n === 1 ? '' : 's'}`;
 
 function kindIcon(kind) {
   return h('span', { class: `dest-icon ${kind}`, title: KINDS[kind] }, icon(kind, 'glyph'));
@@ -50,7 +52,7 @@ export async function fillNotifyModal(dialog, params) {
         'div',
         {},
         h('h1', {}, 'Notifications'),
-        h('div', { class: 'muted' }, 'Slack and Google Chat channels for ', h('b', {}, account.login), '. Each schedule picks its channels, and what it posts there, in its settings.'),
+        h('div', { class: 'muted' }, 'Slack and Google Chat channels for ', h('b', {}, account.login), '. Each schedule and chain picks its channels, and what it posts there, in its settings.'),
       ),
       canAdd && editing !== 'new' && h('button', { class: 'btn', type: 'button', onclick: () => ((editing = 'new'), draw()) }, '+ Add'),
     );
@@ -83,12 +85,13 @@ export async function fillNotifyModal(dialog, params) {
   const destinationRow = (d) => {
     const facts = [
       KINDS[d.kind],
-      d.schedules === 1 ? '1 schedule' : `${d.schedules} schedules`,
+      counted(d.schedules, 'schedule'),
+      d.chains ? counted(d.chains, 'chain') : null,
       d.blocked ? `${d.blocked} in repositories you can’t push to` : null,
       d.url_hint,
     ].filter(Boolean);
     const lockWhy = d.can_use
-      ? 'It posts for schedules in repositories you can’t push to, so you can’t change it. You can still use it, or add another.'
+      ? 'It posts for schedules or chains in repositories you can’t push to, so you can’t change it. You can still use it, or add another.'
       : 'You need push access to a repository of this account to change its notifications.';
     return h(
       'div',
@@ -174,7 +177,8 @@ export async function fillNotifyModal(dialog, params) {
         error,
         d &&
           h('button', { class: 'btn danger', type: 'button', onclick: (ev) => {
-            const users = d.schedules ? ` ${d.schedules === 1 ? 'One schedule posts' : `${d.schedules} schedules post`} to it and will stop.` : '';
+            const using = [d.schedules && counted(d.schedules, 'schedule'), d.chains && counted(d.chains, 'chain')].filter(Boolean).join(' and ');
+            const users = using ? ` ${using} ${(d.schedules || 0) + (d.chains || 0) === 1 ? 'posts' : 'post'} to it and will stop.` : '';
             if (!confirm(`Delete “${d.name}”?${users}`)) return;
             busy(ev.currentTarget, async () => {
               await api(`/destinations/${d.id}`, { method: 'DELETE' });
@@ -207,13 +211,16 @@ async function sendTest(btn, body, errorBox) {
 }
 
 /**
- * A schedule's channels in its form: one row per channel it posts to, with what
- * it posts, and a picker for the account's others. `accountId()` says whose.
+ * A schedule's or chain's channels in its form: one row per channel it posts to,
+ * with what it posts, and a picker for the account's others. `accountId()` says
+ * whose. `onChange` gets the channels picked, as { name, events }, each time they change.
  */
-export function notifyPicker(accountId, initial = []) {
+export function notifyPicker(accountId, initial = [], onChange = null) {
   const picks = new Map(initial.map((c) => [c.destination_id, new Set(c.events)]));
   let shownFor = accountId();
   const box = h('fieldset', { class: 'notify' });
+  const tell = () =>
+    onChange?.([...picks].map(([destId, events]) => ({ name: state.destinations?.find((d) => d.id === destId)?.name, events: NOTIFY_EVENTS.filter(([ev]) => events.has(ev)).map(([, label]) => label.toLowerCase()) })));
   const draw = () => {
     const id = accountId();
     if (id !== shownFor) {
@@ -234,7 +241,7 @@ export function notifyPicker(accountId, initial = []) {
           'span',
           { class: 'notify-events' },
           NOTIFY_EVENTS.map(([ev, label]) =>
-            h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: events.has(ev), onchange: (e) => (e.target.checked ? events.add(ev) : events.delete(ev)) }), label),
+            h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: events.has(ev), onchange: (e) => (e.target.checked ? events.add(ev) : events.delete(ev), tell()) }), label),
           ),
         ),
         h('button', { class: 'btn icon-btn', type: 'button', 'aria-label': `Stop posting to ${d.name}`, title: 'Remove', onclick: () => (picks.delete(destId), draw()) }, icon('close', 'glyph')),
@@ -259,6 +266,7 @@ export function notifyPicker(accountId, initial = []) {
         ? h('p', { class: 'hint' }, 'No Slack or Google Chat channels for this account yet. Add them in ', setUp, '.')
         : h('p', { class: 'hint' }, 'Tick what each channel gets. Channels are set up in ', setUp, '.');
     box.replaceChildren(h('legend', {}, 'Notify'), ...rows.filter(Boolean), adder ? h('div', { class: 'notify-add' }, adder) : '', hint);
+    tell();
   };
   draw();
   loadDestinations().then(draw, () => {}); // fresh each time: someone may have changed them

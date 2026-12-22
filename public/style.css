@@ -887,6 +887,16 @@ fieldset.notify { padding-bottom: 0.15rem; }
 .notify-events label.check { margin: 0; gap: 0.35rem; font-size: 0.9rem; }
 .notify-add { margin-top: 0.6rem; max-width: 18rem; }
 fieldset.notify .hint { margin: 0.6rem 0 0.85rem; }
+/* a chain's, on one line until it's opened */
+.chain-notify { flex: none; margin-bottom: 0.6rem; }
+.chain-notify summary { display: flex; align-items: center; gap: 0.45rem; width: fit-content; max-width: 100%; list-style: none; cursor: pointer; font-size: 0.9rem; }
+.chain-notify summary::-webkit-details-marker { display: none; }
+.chain-notify summary .sub { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+.chain-notify summary .chev svg { width: 12px; height: 12px; transform: rotate(180deg); }
+.chain-notify[open] summary .chev svg { transform: rotate(270deg); }
+.chain-notify-body { max-height: 15rem; overflow-y: auto; overscroll-behavior: contain; margin-top: 0.35rem; }
+.chain-notify-body > .hint { margin: 0 0 0.5rem; }
+.chain-notify-body fieldset { margin: 0; }
 @media (max-width: 640px) { .notify-row { flex-wrap: wrap; } }
 
 /* ---- a schedule (or a new one) in a modal over the page ---- */

@@ -10,7 +10,9 @@ import { parseJson, validTags } from '../scheduleLabels.ts';
 import { MAX_CHAIN_STEPS, MAX_NAME } from '../../public/shared/rules.js';
 import { type Step, WHENS, type When, sameSteps, seesEveryRepo, stepsLine, treeProblem } from '../chains.ts';
 import { type ChainRow, cancelChainRun, parseSteps, runChainNow as startRunNow } from '../chainRunner.ts';
+import { validNotify } from '../notify.ts';
 import { accountIds, readBody } from './http.ts';
+import { checkNotify, saveNotify, savedNotify } from './notifyChoices.ts';
 import { validInputs, validRef } from './schedules.ts';
 
 
@@ -143,7 +145,7 @@ async function loadChain(env: Env, access: Access, id: number): Promise<ChainRow
 export async function getChain(env: Env, access: Access, id: number): Promise<Response> {
   const a = await loadChain(env, access, id);
   const runs = await chainRuns(env, access, [a.id], 30);
-  return json({ chain: chainApi(a, access, runs.get(a.id) || []) });
+  return json({ chain: { ...chainApi(a, access, runs.get(a.id) || []), notify: await savedNotify(env, 'chain', id) } });
 }
 
 function validChainName(v: unknown): string {
@@ -215,6 +217,8 @@ export async function createChain(req: Request, env: Env, session: Session, acce
   const tags = validTags(body.tags);
   const steps = await validSteps(env, access, accountId, body.steps);
   const enabled = body.enabled !== false;
+  const notify = body.notify !== undefined ? validNotify(body.notify) : [];
+  await checkNotify(env, accountId, notify);
   const outside = body.trigger_outside === true;
   const now = Date.now();
   const row = await env.DB.prepare(
@@ -223,6 +227,7 @@ export async function createChain(req: Request, env: Env, session: Session, acce
   )
     .bind(accountId, name, JSON.stringify(steps), ...triggerOf(steps), outside ? 1 : 0, JSON.stringify(tags), enabled ? 1 : 0, session.user.id, now, now)
     .first<{ id: number }>();
+  if (notify.length) await saveNotify(env, 'chain', row!.id, notify);
   return getChain(env, access, row!.id).then((r) => new Response(r.body, { status: 201, headers: r.headers }));
 }
 
@@ -235,6 +240,8 @@ export async function updateChain(req: Request, env: Env, access: Access, id: nu
   const steps = body.steps !== undefined ? await validSteps(env, access, a.account_id, body.steps) : parseSteps(a.steps_json);
   const enabled = body.enabled !== undefined ? body.enabled === true : a.enabled === 1;
   const outside = body.trigger_outside !== undefined ? body.trigger_outside === true : a.trigger_outside === 1;
+  const notify = body.notify !== undefined ? validNotify(body.notify) : null;
+  if (notify) await checkNotify(env, a.account_id, notify);
   await env.DB.prepare(
     `UPDATE chains SET name = ?1, steps_json = ?2, trigger_repo_id = ?3, trigger_workflow_id = ?4, trigger_branch = ?5, tags_json = ?6, enabled = ?7,
             pause_kind = CASE WHEN ?7 THEN NULL ELSE 'user' END, paused_reason = CASE WHEN ?7 THEN NULL ELSE paused_reason END, updated_at = ?8,
@@ -243,6 +250,7 @@ export async function updateChain(req: Request, env: Env, access: Access, id: nu
   )
     .bind(name, JSON.stringify(steps), ...triggerOf(steps), tags, enabled ? 1 : 0, Date.now(), id, outside ? 1 : 0)
     .run();
+  if (notify) await saveNotify(env, 'chain', id, notify);
   return getChain(env, access, id);
 }
 
