@@ -114,6 +114,8 @@ export interface RunNotice {
   details?: string | null;
   /** A schedule's run: when it started, "09:00" in the schedule's time zone. */
   at?: string | null;
+  /** A run someone started from Exectly: their login. */
+  by?: string;
   /** A chain's step: the workflow it ran after, and how that one ended. */
   after?: { workflow: string; result: 'succeeded' | 'failed' | 'ended' };
   /** A chain's step: the workflow that runs next, or null for none. */
@@ -144,7 +146,7 @@ export function formatNotice(kind: DestinationKind, n: RunNotice): string {
     const after = n.after && `after *${esc(n.after.workflow)}*`;
     if (n.problem) return `${n.problem === 'start' ? 'couldn’t start' : 'couldn’t be followed'} ${after}: ${esc(n.error ?? '')}`;
     if (n.error) return `failed: ${esc(n.error)}`;
-    if (n.event === 'started') return after ? `started ${after} ${n.after!.result}` : n.at ? `started at ${n.at}` : 'started';
+    if (n.event === 'started') return after ? `started ${after} ${n.after!.result}` : n.by ? `started by ${esc(n.by)}` : n.at ? `started at ${n.at}` : 'started';
     if (n.event === 'succeeded') return n.after?.result === 'failed' ? `succeeded, ${after} failed` : 'succeeded';
     if (n.next === undefined) return 'failed';
     return n.next === null ? 'failed, nothing runs after it' : `failed, *${esc(n.next)}* runs next`;
@@ -222,6 +224,23 @@ export async function notifySchedules(env: Env, notices: { scheduleId: number; n
   return posts.length;
 }
 
+/** Post these to each channel that wants their event: at most `limit` posts. */
+const sendWanted = (env: Env, channels: Channel[], notices: RunNotice[], limit: number) =>
+  send(env, notices.flatMap((notice) => channels.filter((d) => d[EVENT_COLUMN[notice.event]] === 1).map((d) => ({ d, notice }))).slice(0, limit));
+
+/** Post notices about a run of a workflow to the channels of all its schedules, once each: a channel gets what any of them has it get. */
+export async function notifyWorkflow(env: Env, repoId: number, workflowId: number, notices: RunNotice[], limit = 6): Promise<void> {
+  if (!notices.length) return;
+  const rows = await env.DB.prepare(
+    `SELECT MAX(n.on_started) AS on_started, MAX(n.on_succeeded) AS on_succeeded, MAX(n.on_failed) AS on_failed, d.id, d.kind, d.url_sealed
+       FROM schedules s JOIN schedule_notify n ON n.schedule_id = s.id JOIN destinations d ON d.id = n.destination_id
+      WHERE s.repo_id = ? AND s.workflow_id = ? GROUP BY d.id ORDER BY d.id`,
+  )
+    .bind(repoId, workflowId)
+    .all<Channel>();
+  await sendWanted(env, rows.results, notices, limit);
+}
+
 /** Post notices about a chain's step to the chain's channels that want them: one query, then at most `limit` posts. */
 export async function notifyChain(env: Env, chainId: number, notices: RunNotice[], limit = 6): Promise<void> {
   if (!notices.length) return;
@@ -231,7 +250,7 @@ export async function notifyChain(env: Env, chainId: number, notices: RunNotice[
   )
     .bind(chainId)
     .all<Channel>();
-  await send(env, notices.flatMap((notice) => rows.results.filter((d) => d[EVENT_COLUMN[notice.event]] === 1).map((d) => ({ d, notice }))).slice(0, limit));
+  await sendWanted(env, rows.results, notices, limit);
 }
 
 /** A GitHub run's conclusion as one of our events (cancelled, skipped and the like post nothing). */

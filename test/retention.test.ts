@@ -140,3 +140,13 @@ test('with nothing old, nothing is deleted', async (t) => {
 
   assert.deepEqual([ids(w, 'accounts'), ids(w, 'schedules'), ids(w, 'runs'), ids(w, 'users')], [[100], [s], [run], [1]]);
 });
+
+test('a run started by hand whose end GitHub never told is forgotten after a week', async (t) => {
+  const w = world();
+  t.after(w.done);
+  const add = (id: number, days: number) => w.db.db.prepare(`INSERT INTO runs_by_hand (workflow_run_id, repo_id, workflow_id, started_by, started_at) VALUES (?, 1, 1, 'x', ?)`).run(id, NOW - days * 86_400_000);
+  add(1, 8);
+  add(2, 6);
+  await pruneData(w.env, NOW);
+  assert.deepEqual(w.db.rows(`SELECT workflow_run_id FROM runs_by_hand`), [{ workflow_run_id: 2 }]);
+});
