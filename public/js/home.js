@@ -127,7 +127,8 @@ export async function renderHome(seq, sel, force = false) {
   const norm = (x) => {
     const acct = x.org ? state.me.accounts.find((a) => a.login === x.org) : null;
     const repo = x.repo ? page.filters.shown.find((r) => r.id === x.repo && (!acct || r.account_id === acct.id)) : null;
-    return { org: acct ? acct.login : null, repo: repo ? repo.id : null, wf: x.wf || null, chain: x.chain || null, show: x.show || '', status: x.status || 'all', q: x.q || '', tag: x.tag || '' };
+    // A tag is a filter of its own, over everything: never with Scheduled or Chained.
+    return { org: acct ? acct.login : null, repo: repo ? repo.id : null, wf: x.wf || null, chain: x.chain || null, show: x.tag ? '' : x.show || '', status: x.status || 'all', q: x.q || '', tag: x.tag || '' };
   };
   page.sel = norm(page.sel);
   const acctOf = () => (page.sel.org ? state.me.accounts.find((a) => a.login === page.sel.org) : null);
