@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { type ChainRow, cancelChainRun, onRunFinished, onStepRun, pruneChainRuns, runChainNow, tickChains } from '../src/chainRunner.ts';
 import type { GhRun } from '../src/live.ts';
+import { seal } from '../src/util.ts';
 import { NOW, type World, account, world } from './support/harness.ts';
 
 const MIN = 60_000;
@@ -343,4 +344,116 @@ test('a finished run reaching the webhook starts its chain', async (t) => {
 
   assert.equal(res.status, 200);
   assert.deepEqual(dispatchedTo(w), [56]);
+});
+
+/** A Slack channel the chain posts to, for these events; returns the first line of each message, as they come. */
+async function channel(w: World, chainId: number, on: { started?: number; succeeded?: number; failed?: number }): Promise<string[]> {
+  w.db.db
+    .prepare(`INSERT INTO destinations (id, account_id, kind, name, url_sealed, url_hint, created_by, created_at, updated_by, updated_at) VALUES (1, 100, 'slack', 'deploys', ?, '', 1, 0, 1, 0)`)
+    .run(await seal('session-secret', 'https://hooks.slack.com/services/T/B/x'));
+  w.db.db.prepare(`INSERT INTO chain_notify (chain_id, destination_id, on_started, on_succeeded, on_failed) VALUES (?, 1, ?, ?, ?)`).run(chainId, on.started ?? 0, on.succeeded ?? 0, on.failed ?? 0);
+  const posts: string[] = [];
+  w.github.on('POST https://hooks.slack.com/services/T/B/x', (c) => (posts.push((c.body as { text: string }).text), new Response('ok')));
+  return posts;
+}
+const first = (posts: string[]) => posts.map((p) => p.split('\n')[0]);
+
+test('each step’s run is posted once, never the trigger’s', async (t) => {
+  const w = setup(t);
+  const posts = await channel(w, chain(w).id, { started: 1, succeeded: 1, failed: 1 });
+  takes(w, 56, 6101);
+  takes(w, 58, 6102);
+
+  await onRunFinished(w.env, 10, run(5101, 55, 'completed', 'success'));
+  assert.deepEqual(posts, []);
+  await onStepRun(w.env, run(6101, 56, 'in_progress', null), false);
+  await onStepRun(w.env, run(6101, 56, 'in_progress', null), false); // delivered twice
+  await onStepRun(w.env, run(6101, 56, 'completed', 'failure'), true);
+  await onStepRun(w.env, run(6101, 56, 'completed', 'failure'), true);
+  await onStepRun(w.env, run(6102, 58, 'completed', 'success'), true); // its in_progress never came
+
+  assert.deepEqual(first(posts), [
+    '▶️ *W56* started after *W55* succeeded',
+    '❌ *W56* failed, *W58* runs next',
+    '▶️ *W58* started after *W56* failed',
+    '✅ *W58* succeeded, after *W56* failed',
+  ]);
+  assert.match(posts[1], /\nacme\/site · #1 · main · ran 1m 0s · <https:\/\/github.com\/acme\/site\/actions\/runs\/6101\|Open run on GitHub>$/);
+});
+
+test('a channel gets only the events ticked for it, and a cancelled step posts nothing', async (t) => {
+  const w = setup(t);
+  const posts = await channel(w, chain(w).id, { failed: 1 });
+  takes(w, 56, 6111);
+  takes(w, 57, 6112);
+  takes(w, 58, 6113);
+
+  await onRunFinished(w.env, 10, run(5111, 55, 'completed', 'failure'));
+  await onStepRun(w.env, run(6112, 57, 'completed', 'success'), true); // ran after a failure, but went well
+  await onRunFinished(w.env, 10, run(5112, 55, 'completed', 'success'));
+  await onStepRun(w.env, run(6111, 56, 'completed', 'cancelled'), true);
+  assert.deepEqual(posts, []);
+
+  takes(w, 56, 6114);
+  await onRunFinished(w.env, 10, run(5113, 55, 'completed', 'success'));
+  await onStepRun(w.env, run(6114, 56, 'completed', 'success'), true);
+  await onStepRun(w.env, run(6113, 58, 'completed', 'failure'), true);
+  assert.deepEqual(first(posts), ['❌ *W58* failed, nothing runs after it']);
+});
+
+test('Run now’s trigger is not posted, whether it fails or can’t start', async (t) => {
+  const w = setup(t);
+  const a = chain(w, { steps_json: JSON.stringify(STEPS.slice(0, 2)) });
+  const posts = await channel(w, a.id, { started: 1, succeeded: 1, failed: 1 });
+  takes(w, 55, 6121);
+  await runChainNow(w.env, a, 'pat');
+  await onStepRun(w.env, run(6121, 55, 'completed', 'failure'), true);
+  w.github.on('POST /repos/acme/site/actions/workflows/55/dispatches', () => Response.json({ message: 'No ref' }, { status: 422 }));
+  await runChainNow(w.env, a, 'pat');
+  assert.deepEqual(posts, []);
+});
+
+test('a step that can’t start is posted after the one before it, with a link to the chain', async (t) => {
+  const w = setup(t);
+  const a = chain(w);
+  const posts = await channel(w, a.id, { succeeded: 1, failed: 1 });
+  takes(w, 56, 6131);
+  w.github.on('POST /repos/acme/site/actions/workflows/58/dispatches', () => Response.json({ message: 'No ref' }, { status: 422 }));
+
+  await onRunFinished(w.env, 10, run(5131, 55, 'completed', 'success'));
+  await onStepRun(w.env, run(6131, 56, 'completed', 'success'), true);
+
+  assert.deepEqual(first(posts), ['✅ *W56* succeeded', '❌ *W58* couldn’t start after *W56*: GitHub refused it (422): No ref']);
+  assert.ok(posts[1].endsWith(`\nacme/site · main · <https://exectly.test/chain/${a.id}|Open in Exectly>`));
+});
+
+test('a step Exectly loses sight of is posted as failed: its run is gone, or it never ends', async (t) => {
+  const w = setup(t);
+  const posts = await channel(w, chain(w).id, { failed: 1 });
+  takes(w, 56, 6141);
+  await onRunFinished(w.env, 10, run(5141, 55, 'completed', 'success'));
+  w.github.on('GET /repos/acme/site/actions/runs/6141', () => Response.json({ message: 'Not Found' }, { status: 404 }));
+  await tickChains(w.env, NOW + 11 * MIN);
+
+  takes(w, 56, 6142);
+  await onRunFinished(w.env, 10, run(5142, 55, 'completed', 'success'));
+  await tickChains(w.env, Date.now() + 3 * 86_400_000 + MIN);
+  await tickChains(w.env, Date.now() + 3 * 86_400_000 + 2 * MIN);
+
+  assert.deepEqual(first(posts), [
+    '❌ *W56* couldn’t be followed after *W55*: its run is gone from GitHub',
+    '❌ *W56* couldn’t be followed after *W55*: it was still running after 3 days',
+  ]);
+});
+
+test('a channel that refuses the message doesn’t stop the chain', async (t) => {
+  const w = setup(t);
+  await channel(w, chain(w).id, { failed: 1, succeeded: 1 });
+  w.github.on('POST https://hooks.slack.com/services/T/B/x', () => new Response('no_service', { status: 404 }));
+  takes(w, 56, 6151);
+  takes(w, 58, 6152);
+  await onRunFinished(w.env, 10, run(5151, 55, 'completed', 'success'));
+  await onStepRun(w.env, run(6151, 56, 'completed', 'success'), true);
+  await onStepRun(w.env, run(6152, 58, 'completed', 'success'), true);
+  assert.deepEqual(runs(w), [{ status: 'succeeded', error: null }]);
 });

@@ -197,3 +197,38 @@ test('a chain’s old runs in a repo it has since left show only to people who c
   const { chain_steps } = (await (await w.request('/api/runs', { cookie: w.cookie })).json()) as { chain_steps: { workflow_run_id: number }[] };
   assert.deepEqual(chain_steps.map((x) => x.workflow_run_id), [502]);
 });
+
+test('a chain’s channels are saved, must be its account’s, and lock for people who can’t push to all its repos', async (t) => {
+  const w = await setup(t);
+  appWorkflows(w);
+  const destination = (accountId: number) =>
+    (w.db.db
+      .prepare(`INSERT INTO destinations (account_id, kind, name, url_sealed, url_hint, created_by, created_at, updated_by, updated_at) VALUES (?, 'slack', 'x', 'x', 'x', 1, 0, 1, 0) RETURNING id`)
+      .get(accountId) as { id: number }).id;
+  const mine = destination(100);
+  w.db.db.prepare(`INSERT INTO accounts (id, login, type, created_at, updated_at) VALUES (555, 'other', 'Organization', 0, 0)`).run();
+  const theirs = destination(555);
+  const steps = [{ repo_id: 11, workflow_id: 55 }, { repo_id: 11, workflow_id: 55, parent: 0, when: 'success' }];
+  const body = { account_id: 100, name: 'Release', steps };
+
+  const refused = await w.request('/api/chains', { cookie: w.cookie, json: { ...body, notify: [{ destination_id: theirs, events: ['failed'] }] } });
+  assert.equal(refused.status, 400);
+  assert.equal(w.db.rows(`SELECT * FROM chains`).length, 0);
+
+  const notify = [{ destination_id: mine, events: ['started', 'failed'] }];
+  const res = await w.request('/api/chains', { cookie: w.cookie, json: { ...body, notify } });
+  assert.equal(res.status, 201);
+  const { chain } = (await res.json()) as { chain: { id: number; notify: unknown } };
+  assert.deepEqual(chain.notify, notify);
+
+  // A change that says nothing about channels keeps them.
+  const renamed = await w.request(`/api/chains/${chain.id}`, { method: 'PATCH', cookie: w.cookie, json: { name: 'Renamed' } });
+  assert.deepEqual(((await renamed.json()) as { chain: { notify: unknown } }).chain.notify, notify);
+
+  const listed = async () => ((await (await w.request('/api/destinations', { cookie: w.cookie })).json()) as { destinations: { id: number; chains: number; can_change: boolean }[] }).destinations.find((d) => d.id === mine)!;
+  assert.deepEqual([(await listed()).chains, (await listed()).can_change], [1, true]);
+  // Now one of its steps is in a repo this person can only read.
+  w.db.db.prepare(`UPDATE chains SET steps_json = json_set(steps_json, '$[1].repo_id', 10)`).run();
+  assert.equal((await listed()).can_change, false);
+  assert.equal((await w.request(`/api/destinations/${mine}`, { method: 'DELETE', cookie: w.cookie })).status, 403);
+});

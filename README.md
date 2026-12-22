@@ -10,7 +10,7 @@ You host it on your own Cloudflare account, as your own GitHub App.
 
 - **On the minute.** A run due at 09:00 goes out at 09:00:00, in the time zone you pick.
 - **Chains.** Run one workflow when another finishes, on success, failure or either, up to 10 steps.
-- **Notifications** to Slack or Google Chat: started, succeeded, failed.
+- **Notifications** to Slack or Google Chat, for schedules and chain steps: started, succeeded, failed.
 - **One live page** of every workflow and run across your repos, with each run's jobs as they go and how late GitHub's own cron is.
 - **Run now** for any workflow, with its inputs as a form.
 - **Workflow file fixes:** it adds `workflow_dispatch` where it's missing, and removes a GitHub `schedule:` once Exectly runs it, as a commit or a pull request, diff shown first.

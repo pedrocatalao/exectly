@@ -153,7 +153,7 @@ async function announce(
   const seconds = row.started_at && row.completed_at ? (row.completed_at - row.started_at) / 1000 : null;
   const notice = { workflow: r.name || r.display_title, repo: e.repository.full_name, ref: r.head_branch, number: r.run_number, seconds, url: r.html_url };
   try {
-    await notifySchedules(env, due.map((event) => ({ scheduleId: row.schedule_id, notice: { ...notice, event } })));
+    await notifySchedules(env, due.map((event) => ({ scheduleId: row.schedule_id, notice: { ...notice, event }, startedAt: row.started_at })));
   } catch (err) {
     console.error('notify failed', err);
   }

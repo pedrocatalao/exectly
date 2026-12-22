@@ -17,20 +17,25 @@ interface DestinationRow {
   updated_at: number;
   updated_by_login: string | null;
   repo_ids: string;
+  chain_steps: string;
 }
 
 const DESTINATION_SELECT = `
   SELECT d.*, u.login AS updated_by_login,
          (SELECT json_group_array(s.repo_id) FROM schedule_notify n JOIN schedules s ON s.id = n.schedule_id
-           WHERE n.destination_id = d.id) AS repo_ids
+           WHERE n.destination_id = d.id) AS repo_ids,
+         (SELECT json_group_array(json(c.steps_json)) FROM chain_notify n JOIN chains c ON c.id = n.chain_id
+           WHERE n.destination_id = d.id) AS chain_steps
     FROM destinations d LEFT JOIN users u ON u.id = d.updated_by`;
 
 const writableIn = (access: Access, accountId: number) => access.repos.some((r) => r.account_id === accountId && r.can_write);
 
 function destinationApi(d: DestinationRow, access: Access) {
   const repoIds = JSON.parse(d.repo_ids || '[]') as number[];
-  // Schedules in repos this person can't push to (or can't see): counted, never named.
-  const blocked = repoIds.filter((id) => !access.repos.some((r) => r.id === id && r.can_write)).length;
+  const chains = JSON.parse(d.chain_steps || '[]') as { repo_id: number }[][];
+  const canPush = (id: number) => access.repos.some((r) => r.id === id && r.can_write);
+  // Schedules and chains in repos this person can't push to (or can't see): counted, never named.
+  const blocked = repoIds.filter((id) => !canPush(id)).length + chains.filter((steps) => !steps.every((s) => canPush(s.repo_id))).length;
   const writable = writableIn(access, d.account_id);
   return {
     id: d.id,
@@ -39,6 +44,7 @@ function destinationApi(d: DestinationRow, access: Access) {
     name: d.name,
     url_hint: d.url_hint,
     schedules: repoIds.length,
+    chains: chains.length,
     blocked,
     can_use: writable,
     can_change: canChange(writable, blocked),
@@ -66,7 +72,7 @@ function requireChange(d: DestinationRow, access: Access): void {
   if (!api.can_change) {
     throw new HttpError(
       403,
-      `This destination posts for ${api.blocked === 1 ? 'a schedule' : `${api.blocked} schedules`} in repositories you can’t push to, so you can’t change it. You can still use it, or add another.`,
+      `This destination posts for ${api.blocked === 1 ? 'a schedule or chain' : `${api.blocked} schedules and chains`} in repositories you can’t push to, so you can’t change it. You can still use it, or add another.`,
     );
   }
 }
@@ -115,6 +121,7 @@ export async function deleteDestination(env: Env, access: Access, id: number): P
   requireChange(d, access);
   await env.DB.batch([
     env.DB.prepare(`DELETE FROM schedule_notify WHERE destination_id = ?`).bind(id),
+    env.DB.prepare(`DELETE FROM chain_notify WHERE destination_id = ?`).bind(id),
     env.DB.prepare(`DELETE FROM destinations WHERE id = ?`).bind(id),
   ]);
   return json({ ok: true });
@@ -138,7 +145,7 @@ export async function testDestination(req: Request, env: Env, access: Access): P
   }
   const label = kind === 'slack' ? name.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') : name.replace(/</g, '‹').replace(/>/g, '›');
   try {
-    await postMessage(kind, url, `👋 <${env.APP_URL}|Exectly.at> can post here. Schedules that pick *${label}* will post their runs to this channel.`);
+    await postMessage(kind, url, `👋 <${env.APP_URL}|Exectly.at> can post here. Schedules and chains that pick *${label}* will post their runs to this channel.`);
   } catch (e) {
     throw new HttpError(502, `The test message didn’t go through. ${e instanceof Error ? e.message : String(e)}`);
   }

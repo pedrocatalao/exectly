@@ -94,6 +94,7 @@ test('an account uninstalled over 30 days ago is deleted with everything in it; 
         .prepare(`INSERT INTO chains (account_id, name, steps_json, trigger_repo_id, trigger_workflow_id, trigger_branch, created_by, created_at, updated_at) VALUES (?, 'c', '[]', 10, 55, 'main', 1, 0, 0) RETURNING id`)
         .get(accountId) as { id: number }
     ).id;
+    w.db.db.prepare(`INSERT INTO chain_notify (chain_id, destination_id, on_failed) VALUES (?, ?, 1)`).run(chain, destination);
     const chainRun = (
       w.db.db.prepare(`INSERT INTO chain_runs (chain_id, kind, started_at, steps_json, status) VALUES (?, 'manual', ?, '[]', 'succeeded') RETURNING id`).get(chain, NOW - DAY) as { id: number }
     ).id;
@@ -110,6 +111,7 @@ test('an account uninstalled over 30 days ago is deleted with everything in it; 
   assert.deepEqual(ids(w, 'destinations'), kept.map((m) => m.destination));
   assert.deepEqual(w.db.rows<{ schedule_id: number }>(`SELECT schedule_id FROM schedule_notify ORDER BY schedule_id`).map((r) => r.schedule_id), kept.map((m) => m.schedule));
   assert.deepEqual(ids(w, 'chains'), kept.map((m) => m.chain));
+  assert.deepEqual(w.db.rows<{ chain_id: number }>(`SELECT chain_id FROM chain_notify ORDER BY chain_id`).map((r) => r.chain_id), kept.map((m) => m.chain));
   assert.deepEqual(ids(w, 'chain_runs'), kept.map((m) => m.chainRun));
   assert.equal(w.db.rows(`SELECT * FROM chain_steps`).length, 2);
 });

@@ -127,6 +127,7 @@ test('a finished run updates Exectly’s record, tells open tabs, and posts to t
   assert.equal(run.conclusion, 'failure');
   assert.equal(run.completed_at - run.started_at, 90_000);
   assert.equal(posts.length, 2, 'started, then failed: each once');
+  assert.match(posts[0], /started at \d\d:\d\d\n/);
   assert.match(posts[1], /fail/i);
   assert.equal(w.pushed.length, 2);
   assert.equal(w.pushed[0][0], '100');

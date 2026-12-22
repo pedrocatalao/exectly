@@ -8,7 +8,8 @@ import { type Dispatchable, announceRefused, armClock, dispatchSchedule, recordR
 import type { Env } from '../env.ts';
 import { GitHubError, gh, installationToken } from '../github.ts';
 import { HttpError, decodeBase64Utf8, json } from '../util.ts';
-import { type NotifyChoice, validNotify } from '../notify.ts';
+import { validNotify } from '../notify.ts';
+import { checkNotify, saveNotify, savedNotify } from './notifyChoices.ts';
 import { type GhRun, toRun } from '../live.ts';
 import { type GhCron, type WorkflowInput, dispatchInfo, listDispatchable } from '../workflows.ts';
 import { changedInputs, parseJson, validTags } from '../scheduleLabels.ts';
@@ -124,39 +125,7 @@ export async function getSchedule(env: Env, access: Access, id: number): Promise
       return null;
     }),
   ]);
-  return json({ schedule: { ...toApi(row, access), notify: await scheduleNotify(env, id) }, runs: runs.results, github });
-}
-
-async function scheduleNotify(env: Env, id: number): Promise<NotifyChoice[]> {
-  const rows = await env.DB.prepare(`SELECT destination_id, on_started, on_succeeded, on_failed FROM schedule_notify WHERE schedule_id = ? ORDER BY destination_id`)
-    .bind(id)
-    .all<{ destination_id: number; on_started: number; on_succeeded: number; on_failed: number }>();
-  return rows.results.map((r) => ({
-    destination_id: r.destination_id,
-    events: [r.on_started && 'started', r.on_succeeded && 'succeeded', r.on_failed && 'failed'].filter(Boolean) as NotifyChoice['events'],
-  }));
-}
-
-/** Replace a schedule's channels. They must be its own account's. */
-async function saveNotify(env: Env, scheduleId: number, accountId: number, choices: NotifyChoice[]): Promise<void> {
-  if (choices.length) {
-    const found = await env.DB.prepare(`SELECT id FROM destinations WHERE account_id = ? AND id IN (SELECT value FROM json_each(?))`)
-      .bind(accountId, JSON.stringify(choices.map((c) => c.destination_id)))
-      .all<{ id: number }>();
-    if (found.results.length !== choices.length) throw new HttpError(400, 'A notification destination is gone, or belongs to another account');
-  }
-  await env.DB.batch([
-    env.DB.prepare(`DELETE FROM schedule_notify WHERE schedule_id = ?`).bind(scheduleId),
-    ...choices.map((c) =>
-      env.DB.prepare(`INSERT INTO schedule_notify (schedule_id, destination_id, on_started, on_succeeded, on_failed) VALUES (?, ?, ?, ?, ?)`).bind(
-        scheduleId,
-        c.destination_id,
-        c.events.includes('started') ? 1 : 0,
-        c.events.includes('succeeded') ? 1 : 0,
-        c.events.includes('failed') ? 1 : 0,
-      ),
-    ),
-  ]);
+  return json({ schedule: { ...toApi(row, access), notify: await savedNotify(env, 'schedule', id) }, runs: runs.results, github });
 }
 
 /** GitHub's own cron runs read per page: one page, the latest 100. */
@@ -249,6 +218,7 @@ export async function createSchedule(req: Request, env: Env, session: Session, a
   const ref = validRef(body.ref, repo.default_branch);
   const enabled = body.enabled !== false;
   const notify = body.notify !== undefined ? validNotify(body.notify) : [];
+  await checkNotify(env, repo.account_id, notify);
   const tags = validTags(body.tags);
 
   const token = await installationToken(env, repo.installation_id);
@@ -285,7 +255,7 @@ export async function createSchedule(req: Request, env: Env, session: Session, a
       now,
     )
     .first<{ id: number }>();
-  if (notify.length) await saveNotify(env, row!.id, repo.account_id, notify);
+  if (notify.length) await saveNotify(env, 'schedule', row!.id, notify);
   if (next !== null) await armClock(env);
   return getSchedule(env, access, row!.id).then((r) => new Response(r.body, { status: 201, headers: r.headers }));
 }
@@ -309,7 +279,11 @@ export async function updateSchedule(req: Request, env: Env, access: Access, id:
   }
   const tags = body.tags !== undefined ? JSON.stringify(validTags(body.tags)) : s.tags_json;
   const enabled = body.enabled !== undefined ? body.enabled === true : s.enabled === 1;
-  if (body.notify !== undefined) await saveNotify(env, id, s.account_id, validNotify(body.notify));
+  if (body.notify !== undefined) {
+    const notify = validNotify(body.notify);
+    await checkNotify(env, s.account_id, notify);
+    await saveNotify(env, 'schedule', id, notify);
+  }
 
   const now = Date.now();
   const timingChanged = cron !== s.cron || timezone !== s.timezone || enabled !== (s.enabled === 1);

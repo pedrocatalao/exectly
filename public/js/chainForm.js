@@ -4,6 +4,7 @@ import { chainFlow } from './chainFlow.js';
 import { WHEN_WORDS } from './chains.js';
 import { api, h, icon, infoTip, state, toast } from './core.js';
 import { fetchActions } from './data.js';
+import { notifyPicker } from './notify.js';
 import { navigate } from './router.js';
 import { collectInputs, inputField, tagsField } from './scheduleForm.js';
 import { branchPicker, scheduleChanged } from './schedules.js';
@@ -430,10 +431,23 @@ export function chainForm({ chain, account, prefill = {}, onCancel } = {}) {
 
   const tags = tagsField(chain?.tags || [], () => accountId);
   const enabledBox = h('input', { type: 'checkbox', role: 'switch', checked: true });
+  // Its channels, folded away to one line: the steps need the room.
+  const notifyLine = h('span', { class: 'sub' });
+  const notify = notifyPicker(() => accountId, chain?.notify, (picked) => {
+    const on = picked.filter((p) => p.name && p.events.length);
+    notifyLine.textContent = on.length ? on.map((p) => `${p.name}: ${p.events.join(', ')}`).join(' · ') : 'none';
+  });
+  const notifyBox = h(
+    'details',
+    { class: 'chain-notify' },
+    h('summary', {}, icon('back', 'glyph chev'), h('b', {}, 'Notifications'), notifyLine),
+    h('div', { class: 'chain-notify-body' }, h('p', { class: 'hint' }, 'For the steps after the trigger. The trigger’s own runs are posted by its schedule.'), notify.box),
+  );
 
   accountSel.addEventListener('change', () => {
     accountId = Number(accountSel.value);
     for (const n of nodes) n.reset();
+    notify.redraw();
     draw();
   });
 
@@ -465,7 +479,7 @@ export function chainForm({ chain, account, prefill = {}, onCancel } = {}) {
         }
         const steps = chained.map((n) => ({ ...n.value(), parent: n.parent ? chained.indexOf(n.parent) : null }));
         submit.disabled = true;
-        const body = { name: nameInput.value, steps, tags: tags.value(), trigger_outside: root.outsideBox.checked };
+        const body = { name: nameInput.value, steps, tags: tags.value(), trigger_outside: root.outsideBox.checked, notify: notify.value() };
         try {
           if (editing) {
             await api(`/chains/${chain.id}`, { method: 'PATCH', body });
@@ -498,6 +512,7 @@ export function chainForm({ chain, account, prefill = {}, onCancel } = {}) {
       !editing && h('label', { class: 'field' }, h('span', {}, 'Organization'), accountSel),
       h('div', { class: 'field' }, h('span', {}, 'Tags'), tags.box),
     ),
+    notifyBox,
     graphBox,
     editorBox,
   );

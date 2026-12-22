@@ -1,6 +1,8 @@
-// Notifications: a schedule's runs posted to Slack or Google Chat through the
-// channel's incoming webhook. Each schedule picks its channels and, for each,
-// which of started / succeeded / failed it posts.
+// Notifications: runs posted to Slack or Google Chat through the channel's
+// incoming webhook. Each schedule and each chain picks its channels and, for
+// each, which of started / succeeded / failed it posts. A message is always
+// about one workflow: a schedule posts the workflow it runs, a chain posts its
+// steps but never its trigger, so no run is posted twice.
 
 import { MAX_NAME } from '../public/shared/rules.js';
 import type { Env } from './env.ts';
@@ -13,7 +15,7 @@ export type NotifyEvent = 'started' | 'succeeded' | 'failed';
 export const NOTIFY_EVENTS: readonly NotifyEvent[] = ['started', 'succeeded', 'failed'];
 /** runs.notified bits. */
 export const EVENT_BIT: Record<NotifyEvent, number> = { started: 1, succeeded: 2, failed: 4 };
-/** schedule_notify's column for each event (constants, so safe to put in SQL). */
+/** schedule_notify's and chain_notify's column for each event (constants, so safe to put in SQL). */
 const EVENT_COLUMN: Record<NotifyEvent, string> = { started: 'on_started', succeeded: 'on_succeeded', failed: 'on_failed' };
 
 export const KIND_LABEL: Record<DestinationKind, string> = { slack: 'Slack', gchat: 'Google Chat' };
@@ -69,7 +71,7 @@ export interface NotifyChoice {
   events: NotifyEvent[];
 }
 
-/** A schedule's channels from the request body; ones with no event ticked are dropped. */
+/** A schedule's or chain's channels from the request body; ones with no event ticked are dropped. */
 export function validNotify(v: unknown): NotifyChoice[] {
   if (!Array.isArray(v) || v.length > 20) throw new HttpError(400, 'notify must be a list of destinations');
   const seen = new Set<number>();
@@ -89,8 +91,8 @@ export function validNotify(v: unknown): NotifyChoice[] {
 
 /**
  * Who may change a destination: anyone who can push to a repo of its account,
- * unless it serves a schedule in a repo they can't push to (`blocked`); then
- * they can still use it, or make another. With no schedules left, anyone may.
+ * unless it serves a schedule or chain in a repo they can't push to (`blocked`);
+ * then they can still use it, or make another. With none left, anyone may.
  */
 export function canChange(writableHere: boolean, blocked: number): boolean {
   return writableHere && blocked === 0;
@@ -110,6 +112,14 @@ export interface RunNotice {
   error?: string | null;
   /** The schedule's tags and changed inputs, on a line of their own (see detailLine). */
   details?: string | null;
+  /** A schedule's run: when it started, "09:00" in the schedule's time zone. */
+  at?: string | null;
+  /** A chain's step: the workflow it ran after, and how that one ended. */
+  after?: { workflow: string; result: 'succeeded' | 'failed' | 'ended' };
+  /** A chain's step: the workflow that runs next, or null for none. */
+  next?: string | null;
+  /** A chain's step: `error` is why it couldn't start, or why Exectly lost sight of it. */
+  problem?: 'start' | 'follow';
 }
 
 const MARK: Record<NotifyEvent, string> = { started: '▶️', succeeded: '✅', failed: '❌' };
@@ -130,11 +140,19 @@ export function duration(seconds: number): string {
 export function formatNotice(kind: DestinationKind, n: RunNotice): string {
   const esc = (t: string) =>
     kind === 'slack' ? t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') : t.replace(/</g, '‹').replace(/>/g, '›');
-  const what = n.error ? `failed: ${esc(n.error)}` : n.event;
+  const what = () => {
+    const after = n.after && `after *${esc(n.after.workflow)}*`;
+    if (n.problem) return `${n.problem === 'start' ? 'couldn’t start' : 'couldn’t be followed'} ${after}: ${esc(n.error ?? '')}`;
+    if (n.error) return `failed: ${esc(n.error)}`;
+    if (n.event === 'started') return after ? `started ${after} ${n.after!.result}` : n.at ? `started at ${n.at}` : 'started';
+    if (n.event === 'succeeded') return n.after?.result === 'failed' ? `succeeded, ${after} failed` : 'succeeded';
+    if (n.next === undefined) return 'failed';
+    return n.next === null ? 'failed, nothing runs after it' : `failed, *${esc(n.next)}* runs next`;
+  };
   const facts = [esc(n.repo), n.number ? `#${n.number}` : null, n.ref ? esc(n.ref) : null, n.seconds != null && n.event !== 'started' ? `ran ${duration(n.seconds)}` : null];
   const link = `<${n.url}|${n.error ? 'Open in Exectly' : 'Open run on GitHub'}>`;
   const details = n.details ? `\n${esc(n.details)}` : '';
-  return `${MARK[n.event]} *${esc(n.workflow)}* ${what}\n${facts.filter(Boolean).join(' · ')} · ${link}${details}`;
+  return `${MARK[n.event]} *${esc(n.workflow)}* ${what()}\n${facts.filter(Boolean).join(' · ')} · ${link}${details}`;
 }
 
 export async function postMessage(kind: DestinationKind, url: string, text: string): Promise<void> {
@@ -150,38 +168,70 @@ export async function postMessage(kind: DestinationKind, url: string, text: stri
   }
 }
 
+interface Channel extends Record<string, unknown> {
+  id: number;
+  kind: DestinationKind;
+  url_sealed: string;
+}
+
+/** Post these in order, so a run's "started" lands before its result. A channel that fails is logged and skipped. */
+async function send(env: Env, posts: { d: Channel; notice: RunNotice }[]): Promise<void> {
+  for (const { d, notice } of posts) {
+    try {
+      await postMessage(d.kind, await unseal(env.SESSION_SECRET, d.url_sealed), formatNotice(d.kind, notice));
+    } catch (e) {
+      console.error(`notify destination ${d.id} failed`, e);
+    }
+  }
+}
+
+/** "09:00", in this time zone. */
+const clockTime = (at: number, timezone: string) => new Intl.DateTimeFormat('en-GB', { timeZone: timezone, hour: '2-digit', minute: '2-digit' }).format(at);
+
 /**
  * Post each notice to the channels of its schedule that want its event: one
  * query for all of them, then at most `limit` posts (each is a subrequest, and
- * the per-minute tick has a budget). A channel that fails is logged and
- * skipped. Returns how many posts were tried.
+ * the per-minute tick has a budget). Returns how many posts were tried.
  */
-export async function notifySchedules(env: Env, notices: { scheduleId: number; notice: RunNotice }[], limit = 10): Promise<number> {
+export async function notifySchedules(env: Env, notices: { scheduleId: number; notice: RunNotice; startedAt?: number | null }[], limit = 10): Promise<number> {
   if (!notices.length || limit <= 0) return 0;
   const rows = await env.DB.prepare(
     `SELECT n.schedule_id, n.on_started, n.on_succeeded, n.on_failed, d.id, d.kind, d.url_sealed,
-            s.tags_json, s.inputs_json, s.changed_inputs_json
+            s.timezone, s.tags_json, s.inputs_json, s.changed_inputs_json
        FROM schedule_notify n JOIN destinations d ON d.id = n.destination_id JOIN schedules s ON s.id = n.schedule_id
       WHERE n.schedule_id IN (SELECT value FROM json_each(?))
       ORDER BY n.schedule_id, d.id`,
   )
     .bind(JSON.stringify([...new Set(notices.map((n) => n.scheduleId))]))
-    .all<{ schedule_id: number; id: number; kind: DestinationKind; url_sealed: string; tags_json: string; inputs_json: string; changed_inputs_json: string } & Record<string, number>>();
+    .all<Channel & { schedule_id: number; timezone: string; tags_json: string; inputs_json: string; changed_inputs_json: string }>();
   const posts = notices
-    .flatMap(({ scheduleId, notice }) =>
-      rows.results.filter((d) => d.schedule_id === scheduleId && d[EVENT_COLUMN[notice.event]] === 1).map((d) => ({ d, notice })),
+    .flatMap(({ scheduleId, notice, startedAt }) =>
+      rows.results
+        .filter((d) => d.schedule_id === scheduleId && d[EVENT_COLUMN[notice.event]] === 1)
+        .map((d) => ({
+          d,
+          notice: {
+            ...notice,
+            at: startedAt ? clockTime(startedAt, d.timezone) : null,
+            details: detailLine(parseJson(d.tags_json, []), parseJson(d.inputs_json, {}), parseJson(d.changed_inputs_json, [])),
+          },
+        })),
     )
     .slice(0, limit);
-  // In order, so a run's "started" lands before its result.
-  for (const { d, notice } of posts) {
-    try {
-      const details = detailLine(parseJson(d.tags_json, []), parseJson(d.inputs_json, {}), parseJson(d.changed_inputs_json, []));
-      await postMessage(d.kind, await unseal(env.SESSION_SECRET, d.url_sealed), formatNotice(d.kind, { ...notice, details }));
-    } catch (e) {
-      console.error(`notify destination ${d.id} failed`, e);
-    }
-  }
+  await send(env, posts);
   return posts.length;
+}
+
+/** Post notices about a chain's step to the chain's channels that want them: one query, then at most `limit` posts. */
+export async function notifyChain(env: Env, chainId: number, notices: RunNotice[], limit = 6): Promise<void> {
+  if (!notices.length) return;
+  const rows = await env.DB.prepare(
+    `SELECT n.on_started, n.on_succeeded, n.on_failed, d.id, d.kind, d.url_sealed
+       FROM chain_notify n JOIN destinations d ON d.id = n.destination_id WHERE n.chain_id = ? ORDER BY d.id`,
+  )
+    .bind(chainId)
+    .all<Channel>();
+  await send(env, notices.flatMap((notice) => rows.results.filter((d) => d[EVENT_COLUMN[notice.event]] === 1).map((d) => ({ d, notice }))).slice(0, limit));
 }
 
 /** A GitHub run's conclusion as one of our events (cancelled, skipped and the like post nothing). */
