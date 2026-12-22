@@ -478,6 +478,7 @@ html:not(.signed-in):has(.lp-film) body::before { inset: 0; height: auto; backgr
 .lp-arow .pill, .lp-arow .tag { font-size: 0.8em; }
 
 /* Act 5: the page itself, the camera gliding over it. */
+.lp-act-page h2 + p { max-width: 24em; margin-inline: auto; color: var(--text); text-wrap: balance; }
 .lp-act-page .lp-stage { width: min(64em, 100%); }
 .lp-act-page img { display: block; width: 100%; height: auto; border: 1px solid var(--border); border-radius: 0.8em; }
 .on .lp-act-page .lp-stage { position: absolute; inset: 0; width: auto; display: grid; place-items: center; }
