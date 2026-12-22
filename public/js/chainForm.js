@@ -9,7 +9,10 @@ import { navigate } from './router.js';
 import { collectInputs, inputField, tagsField } from './scheduleForm.js';
 import { branchPicker, scheduleChanged } from './schedules.js';
 
-import { MAX_CHAIN_STEPS, MAX_NAME } from '../shared/rules.js';
+import { MAX_CHAIN_STEPS, MAX_NAME, MAX_TAGS } from '../shared/rules.js';
+
+/** The tallest the flow is drawn, in pixels, so the step under it stays in view. */
+const MAX_FLOW_HEIGHT = 340;
 
 /** Every workflow of a repo, as the workflows list has them (read once if the list hasn't yet). */
 async function repoWorkflowsFor(repo) {
@@ -100,8 +103,8 @@ function workflowPicker({ repos, sameAs, usedAt, onPick, trigger = () => false }
   };
 
   const outside = (ev) => !box.contains(ev.target) && close();
-  // In a box that scrolls (a chain's step), the list floats over the page, below the field or above it, wherever there's more room.
-  const scroller = () => box.closest('.chain-modal .chain-step');
+  // In a window, which scrolls, the list floats over the page, below the field or above it, wherever there's more room.
+  const scroller = () => box.closest('.page-modal');
   const onScroll = (ev) => ev.target === scroller() && close();
   const place = () => {
     const r = button.getBoundingClientRect();
@@ -188,9 +191,9 @@ function keptInputs(from, values, to) {
 }
 
 /**
- * The chain's form, filling its modal without scrolling: the name and tags on
- * top, then the flow (scaled down to fit) and the picked step's editor (its
- * workflow, branch, inputs, and when it runs), half the room each. Clicking
+ * The chain's form, in the same order as a schedule's: what runs, then its tags
+ * and notifications. What runs is the flow (scaled down to fit) and, under it,
+ * the picked step's editor (its workflow, branch, inputs, and when it runs). Clicking
  * a box picks the step to edit; a (+) beside one adds a step after it, or
  * connects a loose one. Removing a step, or cutting a line, leaves what came
  * after it loose: it can't be saved until it's connected or removed. Steps are
@@ -201,7 +204,7 @@ function keptInputs(from, values, to) {
 export function chainForm({ chain, account, prefill = {}, onCancel } = {}) {
   const editing = Boolean(chain);
   const errorBox = h('span', { class: 'form-error', role: 'alert' });
-  const submit = h('button', { class: 'btn primary', type: 'submit' }, editing ? 'Save' : 'Create chain');
+  const submit = h('button', { class: 'btn primary', type: 'submit' }, editing ? 'Save changes' : 'Create chain');
   const writable = (state.repos || []).filter((r) => r.can_write);
   const accounts = state.me.accounts.filter((a) => writable.some((r) => r.account_id === a.id));
   let accountId = editing ? chain.account_id : (accounts.find((a) => a.login === account) || accounts[0])?.id;
@@ -310,18 +313,19 @@ export function chainForm({ chain, account, prefill = {}, onCancel } = {}) {
     errorBox.textContent = '';
     select(n);
   };
-  /** The flow never scrolls: bigger than its half of the modal, it's drawn smaller. */
-  let fitSize = '';
+  /** The flow never scrolls: wider than the form, or taller than its share of the window, it's drawn smaller. */
+  let fitWidth = 0;
   const fit = () => {
     const g = graphBox.firstElementChild;
     if (!g || !graphBox.isConnected) return;
-    fitSize = `${graphBox.clientWidth}x${graphBox.clientHeight}`;
-    const k = Math.min(1, (graphBox.clientWidth - 2) / g.offsetWidth, (graphBox.clientHeight - 2) / g.offsetHeight);
+    fitWidth = graphBox.clientWidth;
+    const k = Math.min(1, (fitWidth - 2) / g.offsetWidth, MAX_FLOW_HEIGHT / g.offsetHeight);
+    graphBox.style.height = `${Math.ceil(g.offsetHeight * k) + 2}px`;
     g.style.transformOrigin = '0 0';
     g.style.transform = k < 1 ? `scale(${k})` : '';
     g.style.setProperty('--fit', k); // its menus keep their size
   };
-  new ResizeObserver(() => requestAnimationFrame(() => `${graphBox.clientWidth}x${graphBox.clientHeight}` !== fitSize && fit())).observe(graphBox);
+  new ResizeObserver(() => requestAnimationFrame(() => graphBox.clientWidth !== fitWidth && fit())).observe(graphBox);
 
   const makeNode = (init = {}, parent = null, when = 'success') => {
     const n = { parent, near: null, when };
@@ -431,18 +435,7 @@ export function chainForm({ chain, account, prefill = {}, onCancel } = {}) {
 
   const tags = tagsField(chain?.tags || [], () => accountId);
   const enabledBox = h('input', { type: 'checkbox', role: 'switch', checked: true });
-  // Its channels, folded away to one line: the steps need the room.
-  const notifyLine = h('span', { class: 'sub' });
-  const notify = notifyPicker(() => accountId, chain?.notify, (picked) => {
-    const on = picked.filter((p) => p.name && p.events.length);
-    notifyLine.textContent = on.length ? on.map((p) => `${p.name}: ${p.events.join(', ')}`).join(' · ') : 'none';
-  });
-  const notifyBox = h(
-    'details',
-    { class: 'chain-notify' },
-    h('summary', {}, icon('back', 'glyph chev'), h('b', {}, 'Notifications'), notifyLine),
-    h('div', { class: 'chain-notify-body' }, h('p', { class: 'hint' }, 'For the steps after the trigger. The trigger’s own runs are posted by its schedule.'), notify.box),
-  );
+  const notify = notifyPicker(() => accountId, chain?.notify, ' They get the steps after the trigger; its schedule posts the trigger’s own runs.');
 
   accountSel.addEventListener('change', () => {
     accountId = Number(accountSel.value);
@@ -485,7 +478,6 @@ export function chainForm({ chain, account, prefill = {}, onCancel } = {}) {
             await api(`/chains/${chain.id}`, { method: 'PATCH', body });
             toast('Saved');
             scheduleChanged();
-            navigate(`/chain/${chain.id}`);
           } else {
             const { chain: created } = await api('/chains', { method: 'POST', body: { ...body, account_id: accountId, enabled: enabledBox.checked } });
             toast('Chain created');
@@ -501,20 +493,16 @@ export function chainForm({ chain, account, prefill = {}, onCancel } = {}) {
     },
     h(
       'div',
-      { class: 'page-head chain-form-head' },
-      h('h1', {}, editing ? `Edit ${chain.name}` : 'New chain'),
-      h('div', { class: 'actions' }, errorBox, !editing && h('label', { class: 'check' }, enabledBox, 'Enabled'), onCancel && h('button', { class: 'btn ghost', type: 'button', onclick: onCancel }, 'Cancel'), submit),
-    ),
-    h(
-      'div',
-      { class: `chain-top${editing ? '' : ' three'}` },
+      { class: editing ? '' : 'row' },
+      !editing && h('label', { class: 'field' }, h('span', {}, 'Account'), accountSel),
       h('label', { class: 'field' }, h('span', {}, 'Name'), nameInput),
-      !editing && h('label', { class: 'field' }, h('span', {}, 'Organization'), accountSel),
-      h('div', { class: 'field' }, h('span', {}, 'Tags'), tags.box),
     ),
-    notifyBox,
     graphBox,
     editorBox,
+    h('div', { class: 'field' }, h('span', {}, 'Tags'), tags.box, h('small', {}, `Up to ${MAX_TAGS}: they show on its line in the list, and clicking one shows every schedule and chain that has it.`)),
+    notify.box,
+    !editing && h('label', { class: 'check' }, enabledBox, 'Start enabled'),
+    h('div', { class: 'form-foot' }, errorBox, onCancel && h('button', { class: 'btn ghost', type: 'button', onclick: onCancel }, 'Cancel'), submit),
   );
 
   if (editing && chain.steps.length) {

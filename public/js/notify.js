@@ -213,14 +213,12 @@ async function sendTest(btn, body, errorBox) {
 /**
  * A schedule's or chain's channels in its form: one row per channel it posts to,
  * with what it posts, and a picker for the account's others. `accountId()` says
- * whose. `onChange` gets the channels picked, as { name, events }, each time they change.
+ * whose; `note` ends the line under them.
  */
-export function notifyPicker(accountId, initial = [], onChange = null) {
+export function notifyPicker(accountId, initial = [], note = '') {
   const picks = new Map(initial.map((c) => [c.destination_id, new Set(c.events)]));
   let shownFor = accountId();
   const box = h('fieldset', { class: 'notify' });
-  const tell = () =>
-    onChange?.([...picks].map(([destId, events]) => ({ name: state.destinations?.find((d) => d.id === destId)?.name, events: NOTIFY_EVENTS.filter(([ev]) => events.has(ev)).map(([, label]) => label.toLowerCase()) })));
   const draw = () => {
     const id = accountId();
     if (id !== shownFor) {
@@ -241,7 +239,7 @@ export function notifyPicker(accountId, initial = [], onChange = null) {
           'span',
           { class: 'notify-events' },
           NOTIFY_EVENTS.map(([ev, label]) =>
-            h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: events.has(ev), onchange: (e) => (e.target.checked ? events.add(ev) : events.delete(ev), tell()) }), label),
+            h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: events.has(ev), onchange: (e) => (e.target.checked ? events.add(ev) : events.delete(ev)) }), label),
           ),
         ),
         h('button', { class: 'btn icon-btn', type: 'button', 'aria-label': `Stop posting to ${d.name}`, title: 'Remove', onclick: () => (picks.delete(destId), draw()) }, icon('trash', 'glyph')),
@@ -264,9 +262,8 @@ export function notifyPicker(accountId, initial = [], onChange = null) {
       ? h('p', { class: 'hint' }, 'Loading channels…')
       : !all.length
         ? h('p', { class: 'hint' }, 'No Slack or Google Chat channels for this account yet. Add them in ', setUp, '.')
-        : h('p', { class: 'hint' }, 'Tick what each channel gets. Channels are set up in ', setUp, '.');
+        : h('p', { class: 'hint' }, 'Tick what each channel gets. Channels are set up in ', setUp, '.', note);
     box.replaceChildren(h('legend', {}, 'Notify'), ...rows.filter(Boolean), adder ? h('div', { class: 'notify-add' }, adder) : '', hint);
-    tell();
   };
   draw();
   loadDestinations().then(draw, () => {}); // fresh each time: someone may have changed them

@@ -6,7 +6,7 @@ import { renderSignedOut } from './layout.js';
 //   /?org=<login>&repo=<id>&wf=<id>&show=scheduled&status=failed
 // and pages that open in a modal over it:
 //   /s/<id>       one schedule          /new?repo=<id>&workflow=<id>   a new schedule
-//   /chain/<id>   one chain (/edit)     /chain/new, /notify
+//   /chain/<id>   one chain             /chain/new, /notify
 
 export const app = document.getElementById('app');
 // The signed-out page, taken now: the app replaces it, and signing out brings it back.

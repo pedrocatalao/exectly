@@ -1,6 +1,6 @@
 // The router (the page's own paths, see PAGES), sign-in state, and the periodic access check.
 
-import { fillChainModal, fillEditChainModal, fillNewChainModal } from './chains.js';
+import { fillChainModal, fillNewChainModal } from './chains.js';
 import { api, app, h, state, toast } from './core.js';
 import { connectLive, reconnectLive } from './data.js';
 import { renderHome } from './home.js';
@@ -56,8 +56,8 @@ export function route(opts) {
   let modal = null;
   if ((m = /^\/s\/(\d+)$/.exec(path))) modal = { key: `s/${m[1]}`, open: (d) => fillScheduleModal(d, Number(m[1])) };
   else if (path === '/chain/new') modal = { key: `chain/new?${params}`, open: (d) => fillNewChainModal(d, params) };
-  else if ((m = /^\/chain\/(\d+)$/.exec(path))) modal = { key: `chain/${m[1]}`, open: (d) => fillChainModal(d, Number(m[1])) };
-  else if ((m = /^\/chain\/(\d+)\/edit$/.exec(path))) modal = { key: `chain/${m[1]}/edit`, open: (d) => fillEditChainModal(d, Number(m[1])) };
+  // (/edit was its form's own window; old links to it open the chain's.)
+  else if ((m = /^\/chain\/(\d+)(\/edit)?$/.exec(path))) modal = { key: `chain/${m[1]}`, open: (d) => fillChainModal(d, Number(m[1])) };
   else if (path === '/new') modal = { key: `new?${params}`, open: (d) => fillNewModal(d, params) };
   else if (path === '/notify') modal = { key: 'notify', open: (d) => fillNotifyModal(d, params) };
   // A modal opens over the page as it is; the page's own links set what's selected.

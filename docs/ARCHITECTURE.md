@@ -97,6 +97,7 @@ src/util.ts               HTTP helpers, encoding, sealing, HMAC
 src/api/                  JSON API for the UI: index.ts routes; one file per area
 public/                   UI: plain HTML/CSS/JS and native ES modules, no build step
 public/app.js             the page's entry point
+scripts/page-version.mjs  before a deploy: the page's fingerprint, so open pages can offer to reload
 public/js/                the page, one module per area (home.js is the main page; homeNav, homeWorkflows,
                           homeRuns and homeKeys are its three panes and its keyboard)
 public/shared/rules.js    limits and rules the Worker and the page share
