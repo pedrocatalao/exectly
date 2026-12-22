@@ -955,7 +955,7 @@ fieldset.notify .hint { margin: 0.6rem 0 0.85rem; }
 /* A chain's name: a click shows its flow under the list. The one shown is marked. */
 .wf-item .chain-cell { cursor: pointer; }
 .wf-item .chain-cell:hover .sched-link, .wf-item .sched-line:has(.chain-cell):hover .sched-link { text-decoration: underline; text-decoration-color: var(--border); text-underline-offset: 2px; }
-.wf-item .chain-cell.on .sched-link, .wf-item .chain-cell.on .bullet { color: var(--accent); }
+.wf-item .chain-cell.on .bullet { color: var(--text); }
 /* A chain picked on a line of its own: its workflow has the selection (and the cursor) as a whole, and the
  * chain's line a brighter band of the cursor's own tone, inside the workflow's cursor bar. */
 .wfs-pane .sched-line:has(.chain-cell.on)::before {
