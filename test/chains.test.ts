@@ -73,4 +73,6 @@ test('a chain is the same version until what it runs changes', () => {
   assert.equal(sameSteps(tree, edit({ workflow_id: 2 })), false);
   assert.equal(sameSteps(tree, edit({ when: 'always' })), false);
   assert.equal(sameSteps(tree, tree.slice(0, 3)), false);
+  // The trigger's inputs are given when it's started, so they don't make another version.
+  assert.equal(sameSteps(tree, tree.map((s, i) => (i === 0 ? { ...s, inputs: { a: '1' } } : s))), true);
 });

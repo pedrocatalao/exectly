@@ -2,7 +2,7 @@
 // chainRunner.ts reads and writes the rows and talks to GitHub).
 //
 // The steps are a tree kept as a list. Step 0 is the trigger: the chain
-// starts when that workflow finishes (or from Run now, which starts it). Every
+// starts when that workflow finishes (or from Start chain, which starts it). Every
 // other step hangs off an earlier one (`parent`) and runs when that one
 // succeeds, fails, or either way (`when`). A step has at most one next step for
 // success and one for failure, or a single one for either way, so a run always
@@ -23,8 +23,9 @@ export interface Step {
   workflow_path: string;
   workflow_name: string;
   ref: string;
+  /** What it's started with. The trigger has them only in a run someone started (and in chains saved before that). */
   inputs: Record<string, string>;
-  /** False on a trigger without workflow_dispatch: it starts the chain when it finishes, but Run now can't start it. */
+  /** False on a trigger without workflow_dispatch: it starts the chain when it finishes, but Start chain can't start it. */
   dispatchable?: boolean;
   /** The step this one follows; null for step 0, the trigger. */
   parent: number | null;
@@ -32,10 +33,13 @@ export interface Step {
   when: When;
 }
 
-/** Whether two versions of a chain run the same things in the same order. A renamed repo or workflow is still the same. */
+/**
+ * Whether two versions of a chain run the same things in the same order. A renamed repo or workflow is still
+ * the same, and so are other inputs on the trigger: those are given each time it's started, not part of the chain.
+ */
 export function sameSteps(a: Step[], b: Step[]): boolean {
   const key = (steps: Step[]) =>
-    JSON.stringify(steps.map((s) => [s.repo_id, s.workflow_id, s.ref, Object.entries(s.inputs ?? {}).sort(([x], [y]) => (x < y ? -1 : 1)), s.parent, s.when]));
+    JSON.stringify(steps.map((s, i) => [s.repo_id, s.workflow_id, s.ref, Object.entries((i > 0 && s.inputs) || {}).sort(([x], [y]) => (x < y ? -1 : 1)), s.parent, s.when]));
   return key(a) === key(b);
 }
 

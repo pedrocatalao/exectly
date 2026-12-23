@@ -1,7 +1,7 @@
 // Chains: their state, list entries, runs and the chain window.
 
 import { chainStepState, runPath } from './chainFlow.js';
-import { chainForm } from './chainForm.js';
+import { chainForm, repoWorkflowsFor } from './chainForm.js';
 import { api, h, icon, pill, state, toast } from './core.js';
 import { expectRun } from './data.js';
 import { ask } from './dialogs.js';
@@ -13,7 +13,7 @@ import { loadRepos } from './scheduleForm.js';
 import { scheduleChanged } from './schedules.js';
 import { tile } from './stats.js';
 import { PILL_TONE } from './status.js';
-import { accountOf } from './workflowFiles.js';
+import { accountOf, openRunDialog } from './workflowFiles.js';
 
 /** Delete a chain, after asking. Calls `gone` once it's deleted. */
 export async function deleteChain(a, gone = null) {
@@ -71,10 +71,10 @@ export function chainTrigger(a) {
   return t ? `When ${t.workflow_name} finishes · ${t.repo}, ${a.trigger_branch}` : '';
 }
 
-const canRunNow = (a) => a.can_write && a.steps[0]?.dispatchable !== false;
+const canStart = (a) => a.can_write && a.steps[0]?.dispatchable !== false;
 
 export function chainGear(a) {
-  return h('a', { class: 'row-icon', href: `/chain/${a.id}`, 'aria-label': 'Chain details', title: 'This chain: its settings and runs, and Run now, Pause and Delete' }, icon('gear', 'glyph'));
+  return h('a', { class: 'row-icon', href: `/chain/${a.id}`, 'aria-label': 'Chain details', title: 'This chain: its settings and runs, and Start chain, Pause and Delete' }, icon('gear', 'glyph'));
 }
 
 /** A chain on its trigger's row, like a schedule there: its name (what follows, on hover) and how it
@@ -119,7 +119,7 @@ export function chainRuns(a) {
     'div',
     { class: 'chain-runs' },
     a.runs.map((r) => {
-      const by = r.kind === 'manual' ? `Run now${r.started_by ? ` by ${r.started_by}` : ''}` : `${r.steps[0]?.workflow_name || 'The trigger'} finished`;
+      const by = r.kind === 'manual' ? `Started${r.started_by ? ` by ${r.started_by}` : ' by hand'}` : `${r.steps[0]?.workflow_name || 'The trigger'} finished`;
       const path = runPath(r.steps);
       return h(
         'div',
@@ -145,7 +145,7 @@ export function chainRuns(a) {
   );
 }
 
-/** A chain's window. A refresh passes its form back in, so a Pause or a Run now doesn't lose what's being edited. */
+/** A chain's window. A refresh passes its form back in, so a Pause or a Start chain doesn't lose what's being edited. */
 export async function fillChainModal(dialog, id, form = null) {
   const body = dialog.querySelector('.modal-body');
   const [{ chain: a }] = await Promise.all([api(`/chains/${id}`), loadRepos()]);
@@ -215,15 +215,20 @@ function chainView(a, dialog, form, runsBox) {
             toast('Run cancelled');
           }, 'danger', 'Stop this run: no more of its steps start'),
         !going &&
-          canRunNow(a) &&
-          act('Run now', async () => {
-            await api(`/chains/${a.id}/run`, { method: 'POST' });
-            toast(`Started ${a.name}`);
-            for (const id of a.repo_ids) {
-              const repo = state.repos?.find((r) => r.id === id);
-              if (repo) expectRun(repo);
-            }
-          }, '', `Exectly starts ${trig?.workflow_name}, and the rest follows`),
+          canStart(a) &&
+          act('Start chain', async () => {
+            const repo = state.repos.find((r) => r.id === trig.repo_id);
+            const w = repo && (await repoWorkflowsFor(repo)).find((x) => x.id === trig.workflow_id);
+            if (!w?.dispatchable) throw new Error(`Exectly can’t start ${trig.workflow_name}: ${w ? 'it has no workflow_dispatch trigger any more' : 'it can’t be found any more'}`);
+            openRunDialog(repo, w, a, () => {
+              for (const id of a.repo_ids) {
+                const other = state.repos.find((r) => r.id === id);
+                if (other && other !== repo) expectRun(other);
+              }
+              scheduleChanged();
+            });
+            return false; // nothing has changed yet
+          }, '', `Runs ${trig?.workflow_name}, and the rest follows`),
         act(a.enabled ? 'Pause' : 'Resume', async () => {
           await api(`/chains/${a.id}`, { method: 'PATCH', body: { enabled: !a.enabled } });
           toast(a.enabled ? 'Paused' : 'Resumed');
@@ -254,7 +259,7 @@ function chainView(a, dialog, form, runsBox) {
     h(
       'div',
       { class: 'summary' },
-      tile('Starts', trig ? `When ${trig.workflow_name} finishes` : '—', trig ? `${trig.owner}/${trig.repo} · on ${a.trigger_branch}${canRunNow(a) ? ' · or Run now' : ''}` : ''),
+      tile('Starts', trig ? `When ${trig.workflow_name} finishes` : '—', trig ? `${trig.owner}/${trig.repo} · on ${a.trigger_branch}${canStart(a) ? ' · or Start chain' : ''}` : ''),
       tile('Last run', last ? pill(...chainRunPill(last)) : 'never', last ? absTime(last.started_at) : ''),
       tile('Succeeded', done.length ? `${done.filter((r) => r.status === 'succeeded').length} of ${done.length}` : '—', done.length ? 'of its latest runs' : 'no finished runs yet'),
     ),

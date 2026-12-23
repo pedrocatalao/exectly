@@ -1,4 +1,4 @@
-// Runs started from Exectly by a person, with a workflow's or a chain's Run now. They post to the channels of
+// Runs started from Exectly by a person, with a workflow's Run now or a chain's Start chain. They post to the channels of
 // the workflow's schedules, as the schedules' own runs do (a schedule's Run now is one of those: see runs).
 // GitHub doesn't say a run came from here, so each is written down until it ends.
 

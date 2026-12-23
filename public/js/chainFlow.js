@@ -287,7 +287,7 @@ export function chainFlowPanel(ctx) {
       h('span', { class: 'flow-ttl' }, a.name),
       last && infoTip(run && !run.latest ? 'Older version' : 'Latest version'),
       run && pill(...chainRunPill(run)),
-      h('span', { class: 'sub' }, run ? [when(run.started_at), ' · ', [run.kind === 'manual' ? `Run now${run.started_by ? ` by ${run.started_by}` : ''}` : `${run.steps[0]?.workflow_name} finished`, run.completed_at && run.completed_at - run.started_at >= 1000 ? `took ${spanOf(run.started_at, run.completed_at, 'completed')}` : ''].filter(Boolean).join(' · ')] : `${chainTrigger(a)} · ${last ? 'not run since it was edited' : 'no runs yet'}`),
+      h('span', { class: 'sub' }, run ? [when(run.started_at), ' · ', [run.kind === 'manual' ? `Started${run.started_by ? ` by ${run.started_by}` : ' by hand'}` : `${run.steps[0]?.workflow_name} finished`, run.completed_at && run.completed_at - run.started_at >= 1000 ? `took ${spanOf(run.started_at, run.completed_at, 'completed')}` : ''].filter(Boolean).join(' · ')] : `${chainTrigger(a)} · ${last ? 'not run since it was edited' : 'no runs yet'}`),
       dots.length > 1 && h('span', { class: 'run-dots flow-runs', 'aria-label': 'Pick a run' }, dots),
       h('a', { class: 'flow-gh', href: `/chain/${a.id}` }, 'Details'),
     ].filter(Boolean));

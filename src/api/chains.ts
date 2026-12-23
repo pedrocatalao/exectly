@@ -1,4 +1,4 @@
-// Chains: list, create, change, delete, run now, cancel.
+// Chains: list, create, change, delete, start, cancel.
 
 import { type Access } from '../access.ts';
 import { type Session } from '../auth.ts';
@@ -9,7 +9,7 @@ import { listWorkflows } from '../workflows.ts';
 import { parseJson, validTags } from '../scheduleLabels.ts';
 import { MAX_CHAIN_STEPS, MAX_NAME } from '../../public/shared/rules.js';
 import { type Step, WHENS, type When, sameSteps, seesEveryRepo, stepsLine, treeProblem } from '../chains.ts';
-import { type ChainRow, cancelChainRun, parseSteps, runChainNow as startRunNow } from '../chainRunner.ts';
+import { type ChainRow, cancelChainRun, parseSteps, startChain as startRun } from '../chainRunner.ts';
 import { validNotify } from '../notify.ts';
 import { accountIds, readBody } from './http.ts';
 import { checkNotify, saveNotify, savedNotify } from './notifyChoices.ts';
@@ -157,9 +157,10 @@ function validChainName(v: unknown): string {
 
 /**
  * The steps, checked: a tree (see treeProblem), each step in a repo of the
- * chain's account that this person can push to, required inputs given.
+ * chain's account that this person can push to, required inputs given (the
+ * trigger keeps none: Start chain asks for them, and its own runs bring theirs).
  * Every step after the trigger needs workflow_dispatch; the trigger doesn't, as
- * it starts the chain by finishing (but then Run now can't start it).
+ * it starts the chain by finishing (but then Start chain can't start it).
  */
 async function validSteps(env: Env, access: Access, accountId: number, v: unknown): Promise<Step[]> {
   if (!Array.isArray(v) || !v.length) throw new HttpError(400, 'Add at least one step');
@@ -180,8 +181,8 @@ async function validSteps(env: Env, access: Access, accountId: number, v: unknow
     const wf = workflowsOf.get(repo.id)!.find((w) => w.id === Number(o.workflow_id) && w.state === 'active');
     if (!wf) throw new HttpError(400, `${at}: that workflow isn't in ${repo.full_name}, or is disabled`);
     if (i > 0 && !wf.dispatchable) throw new HttpError(400, `${at}: ${wf.name} in ${repo.full_name} has no workflow_dispatch trigger on the default branch`);
-    const inputs = wf.dispatchable ? validInputs(o.inputs) : {};
-    const missing = wf.dispatchable ? Object.entries(wf.inputs).filter(([k, x]) => x.required && x.default === null && !(k in inputs)) : [];
+    const inputs = i > 0 ? validInputs(o.inputs) : {};
+    const missing = i > 0 ? Object.entries(wf.inputs).filter(([k, x]) => x.required && x.default === null && !(k in inputs)) : [];
     if (missing.length) throw new HttpError(400, `${at}: missing required input ${missing.map(([k]) => k).join(', ')}`);
     const parent = i === 0 ? null : Number.isInteger(o.parent) ? (o.parent as number) : i - 1;
     const when = (WHENS as string[]).includes(o.when as string) ? (o.when as When) : 'success';
@@ -261,12 +262,15 @@ export async function deleteChain(env: Env, access: Access, id: number): Promise
   return json({ ok: true });
 }
 
-export async function runChainNow(env: Env, session: Session, access: Access, id: number): Promise<Response> {
+export async function startChain(req: Request, env: Env, session: Session, access: Access, id: number): Promise<Response> {
   const a = await loadChain(env, access, id);
   if (!canChangeChain(a, access)) throw new HttpError(403, 'You need write access to every repository this chain runs in');
   const trigger = parseSteps(a.steps_json)[0];
   if (trigger?.dispatchable === false) throw new HttpError(400, `${trigger.workflow_name} has no workflow_dispatch trigger, so Exectly can’t start it; the chain starts when it finishes`);
-  const runId = await startRunNow(env, a, session.user.login);
+  // A page from before the inputs were asked for sends no body: the ones saved then still count.
+  const body = req.headers.get('content-type') ? await readBody(req) : {};
+  const inputs = body.inputs !== undefined ? validInputs(body.inputs) : (trigger?.inputs ?? {});
+  const runId = await startRun(env, a, session.user.login, inputs);
   if (runId === null) throw new HttpError(409, 'It’s still running; start it again once this run has finished');
   const run = await env.DB.prepare(`SELECT status, error FROM chain_runs WHERE id = ?`).bind(runId).first<{ status: string; error: string | null }>();
   if (run?.status === 'failed') throw new HttpError(502, run.error || 'The trigger could not be started');

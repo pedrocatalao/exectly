@@ -1,5 +1,5 @@
 // Runs chains: starts a run (when its trigger workflow finishes, or from
-// Run now), dispatches each step on the path as the one before it finishes, and
+// Start chain), dispatches each step on the path as the one before it finishes, and
 // finishes the run. The workflow_run webhook moves a run along; a check every
 // minute catches steps whose webhook never came. Every step is dispatched as
 // the App, so GitHub shows exectly-at[bot].
@@ -79,15 +79,16 @@ async function isRunning(env: Env, chainId: number): Promise<boolean> {
 }
 
 /**
- * Run now: start a run that dispatches the trigger workflow itself, unless the
- * last run is still going. Returns the run's id, or null if it was busy.
+ * Start chain: start a run that dispatches the trigger workflow itself, with these
+ * inputs, unless the last run is still going. Returns the run's id, or null if it was busy.
  */
-export async function runChainNow(env: Env, a: ChainRow, startedBy: string): Promise<number | null> {
+export async function startChain(env: Env, a: ChainRow, startedBy: string, inputs: Record<string, string>): Promise<number | null> {
   if (await isRunning(env, a.id)) return null;
+  const steps = parseSteps(a.steps_json).map((s, i) => (i === 0 ? { ...s, inputs } : s));
   const row = await env.DB.prepare(
     `INSERT INTO chain_runs (chain_id, kind, started_at, started_by, steps_json, status) VALUES (?, 'manual', ?, ?, ?, 'running') RETURNING id`,
   )
-    .bind(a.id, Date.now(), startedBy, a.steps_json)
+    .bind(a.id, Date.now(), startedBy, JSON.stringify(steps))
     .first<{ id: number }>();
   await advance(env, row!.id);
   return row!.id;
@@ -213,7 +214,7 @@ async function dispatchStep(env: Env, runId: number, index: number, step: Step, 
   )
     .bind(status || (error ? 0 : 200), error, runIdOnGitHub, htmlUrl, error ? null : 'queued', Date.now(), claimed.id)
     .run();
-  // The trigger, from the chain's Run now: its schedules' channels hear of it, not the chain's.
+  // The trigger, from Start chain: its schedules' channels hear of it, not the chain's.
   if (!error && index === 0 && startedBy) await rememberByHand(env, runIdOnGitHub, step.repo_id, step.workflow_id, startedBy);
   if (!error) return null;
   await finish(env, runId, 'failed', `${index === 0 ? 'The trigger' : `Step ${index + 1}`}: ${error}`);
