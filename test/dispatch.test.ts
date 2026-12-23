@@ -43,6 +43,7 @@ test('a due schedule is dispatched as the App, with its ref and inputs, and reco
   assert.equal(runs[0].html_url, 'https://github.com/acme/site/actions/runs/7001');
   assert.equal(runs[0].status, 'queued');
   assert.equal(runs[0].error, null);
+  assert.equal(w.db.rows(`SELECT * FROM pending_runs`).length, 0);
   // It moved on to its next time: 09:00 UTC after now.
   const [{ next_run_at }] = w.db.rows<{ next_run_at: number }>(`SELECT next_run_at FROM schedules WHERE id = ?`, id);
   assert.ok(next_run_at > NOW && new Date(next_run_at).getUTCHours() === 9 && new Date(next_run_at).getUTCMinutes() === 0);
@@ -153,16 +154,13 @@ test('GitHub being down, slow or rate-limited does not count toward the pause; a
   const row = (id: number) => w.db.rows<{ enabled: number; failure_streak: number; pause_kind: string | null }>(`SELECT enabled, failure_streak, pause_kind FROM schedules WHERE id = ?`, id)[0];
   for (const id of [down, limited, unreachable]) assert.deepEqual(row(id), { enabled: 1, failure_streak: 9, pause_kind: null });
   assert.deepEqual(row(refused), { enabled: 0, failure_streak: 10, pause_kind: 'failures' });
-  // Each failure is still recorded, with GitHub's answer.
-  assert.deepEqual(
-    w.db.rows(`SELECT schedule_id, dispatch_status, transient FROM runs ORDER BY schedule_id`),
-    [
-      { schedule_id: down, dispatch_status: 503, transient: 1 },
-      { schedule_id: limited, dispatch_status: 403, transient: 1 },
-      { schedule_id: unreachable, dispatch_status: 0, transient: 1 },
-      { schedule_id: refused, dispatch_status: 403, transient: 0 },
-    ],
-  );
+  // The refusal is recorded. The others may still go out, so they stay pending, with GitHub's answer.
+  assert.deepEqual(w.db.rows(`SELECT schedule_id, dispatch_status, transient FROM runs`), [{ schedule_id: refused, dispatch_status: 403, transient: 0 }]);
+  assert.deepEqual(w.db.rows(`SELECT schedule_id, last_status FROM pending_runs ORDER BY schedule_id`), [
+    { schedule_id: down, last_status: 503 },
+    { schedule_id: limited, last_status: 403 },
+    { schedule_id: unreachable, last_status: 0 },
+  ]);
 });
 
 test('an installation token GitHub can’t give right now does not count toward the pause', async (t) => {
@@ -175,9 +173,8 @@ test('an installation token GitHub can’t give right now does not count toward 
   await runTick(w.env, NOW);
 
   assert.deepEqual(w.db.rows(`SELECT enabled, failure_streak FROM schedules WHERE id = ?`, id), [{ enabled: 1, failure_streak: 9 }]);
-  assert.deepEqual(w.db.rows(`SELECT dispatch_status, error, transient FROM runs`), [
-    { dispatch_status: 502, error: 'Could not get an installation token: Bad Gateway', transient: 1 },
-  ]);
+  assert.deepEqual(w.db.rows(`SELECT last_status, last_error FROM pending_runs`), [{ last_status: 502, last_error: 'Could not get an installation token: Bad Gateway' }]);
+  assert.equal(w.db.rows(`SELECT * FROM runs`).length, 0);
 });
 
 test('each account with something due gets a turn before any account gets a second', async (t) => {

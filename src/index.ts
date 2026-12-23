@@ -1,6 +1,6 @@
 import { handleApi } from './api/index.ts';
 import { callback, login, logout } from './auth.ts';
-import { runChains } from './clock.ts';
+import { runChains, runPending } from './clock.ts';
 import { armClock, runTick } from './dispatcher.ts';
 import { pruneData } from './retention.ts';
 import { checkUsage } from './usage.ts';
@@ -25,6 +25,7 @@ export default {
       (async () => {
         try {
           await runTick(env, controller.scheduledTime);
+          await runPending(env, controller.scheduledTime);
           await runChains(env, controller.scheduledTime);
           const minute = new Date(controller.scheduledTime).getUTCMinutes();
           if (minute === 0) await pruneData(env, Date.now());

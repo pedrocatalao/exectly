@@ -30,6 +30,7 @@ Browser ── UI + JSON API ──► Worker ── GitHub (what can this user 
 - **Live updates:** GitHub's `workflow_run` webhooks (queued, running, finished) are passed on to open Exectly tabs over a WebSocket, so a run's status changes on screen a second or two after GitHub reports it. One Durable Object per GitHub account holds the connections and sends each change only to people who can see that repo; connections re-check access every 30 minutes. While connected, the page still asks GitHub once a minute for active runs, in case a webhook went missing. Without a connection (or locally, where webhooks can't arrive) it asks every 3 seconds while a run is queued or just started, then every 10 seconds.
 - **Workflow file changes:** **Run now** and **Schedule** need `workflow_dispatch`; on a workflow that lacks it, they ask to add it first (only the first time), then carry on. Exectly can also remove a workflow's GitHub `schedule:` once Exectly runs it. Every change shows the diff first; you pick a commit to the default branch or a pull request (protected branches always get a pull request). Only the `on:` block changes; comments and formatting elsewhere stay byte for byte.
 - **Time zones:** schedules run in the IANA time zone you pick. If a run falls in the hour skipped by a daylight-saving change, it moves forward to the next valid time. If it falls in the repeated hour, it runs once.
+- **A run isn't lost on its way.** GitHub has no way to send the same dispatch twice safely, so a run is written down (`pending_runs`) in the same transaction that moves its schedule on, and removed once GitHub's answer is recorded. If the Worker is cut off in between, or GitHub is down, slow or rate-limited, the minute's cron finds it a minute later and looks on GitHub first: if the run started, it's recorded; if it didn't, it's sent again. The waits grow to 5 minutes, and it stops after an hour, when the next run is due, or when the schedule is paused; then it's recorded and posted as failed. Two runs of one workflow lost together, with only one found on GitHub, can't be told apart, so neither is sent again. What's left is a run GitHub took but doesn't list a minute later: that one would go out twice.
 - **Missed ticks aren't replayed.** If the Worker was down, a late schedule runs once, then continues normally.
 - **Schedules belong to the org, not to a person.** Each one is attached to the GitHub account's permanent id and the repo; who created it is only recorded. People can leave and the App can be reinstalled (which gives it a new installation id), and the schedules stay put.
 - **Auto-pause:** after 10 dispatch failures in a row, or when the App is uninstalled or suspended, the schedule pauses and says why. Failures that only say GitHub is unavailable (no answer, a 5xx, a rate limit) are recorded but don't count (`runs.transient`, migration 0009), so a GitHub outage doesn't switch schedules off. Reinstalling or unsuspending resumes what that pause stopped. Schedules someone paused by hand stay paused.
@@ -46,10 +47,10 @@ These are Cloudflare Workers Free limits, checked against Cloudflare's docs in D
 | Requests | 100,000 / day | 1,440 ticks, plus UI traffic, plus webhooks |
 | CPU per invocation | 10 ms | Signing, HMAC and AES all run natively in WebCrypto. Workflow YAML is parsed once per file version and cached. |
 | Subrequests per invocation | 50 | Each tick dispatches up to **20** schedules (`MAX_DISPATCHES_PER_TICK`). That's at most 20 token fetches plus 20 dispatches. Anything beyond waits for the next tick. |
-| D1 queries per invocation | 50 | Each tick uses 1 select, then 1 claim and 1 insert per schedule: 41 at most |
-| D1 rows read / written | 5M / 100k per day | Each dispatch writes about 3–5 rows (claim, run, trigger, indexes). That's roughly 20k+ dispatches a day before you hit the write cap. |
+| D1 queries per invocation | 50 | Each tick uses about 7, however many schedules are due. Looking at runs without an answer has its own invocation: up to 5 a minute, 9 queries each |
+| D1 rows read / written | 5M / 100k per day | Each dispatch writes about 10 rows (claim, pending run and its removal, run, trigger, indexes). That's roughly 10k dispatches a day before you hit the write cap. |
 | Cron triggers | 5 per account | Uses 1 |
-| Durable Objects requests | 100,000 / day | One per minute that has a due schedule (the Clock's alarm, 1,440 a day at most), one per `workflow_run` webhook (about 3 per run), one per connection, and a keep-alive per open tab each minute (1,440 a day for a tab open all day). Tabs hidden for 5 minutes disconnect. Between events connections hibernate, which costs no duration. |
+| Durable Objects requests | 100,000 / day | One per minute that has a due schedule (the Clock's alarm, 1,440 a day at most), two each minute from the cron (chains gone quiet, and runs without an answer: 2,880 a day), one per `workflow_run` webhook (about 3 per run), one per connection, and a keep-alive per open tab each minute (1,440 a day for a tab open all day). Tabs hidden for 5 minutes disconnect. Between events connections hibernate, which costs no duration. |
 
 In practice that covers hundreds of schedules, including a few that run every minute. Each tick holds at most 20 dispatches. If many schedules land on the same minute (for example 50 at `0 * * * *`), the rest go out in the next ticks, 5 seconds apart while anything is overdue (`OVERDUE_RETRY_MS`). Accounts take turns: each account's most overdue schedule goes first, then each one's second, so one account's crowded minute can't make another's runs late.
 
@@ -62,6 +63,7 @@ A warning comes by email when any of these daily limits reaches 70%: Worker requ
 The tests use Node's built-in test runner, which runs TypeScript directly. Most call the Worker itself (its `fetch`, or the tick) against a real SQLite database built from `migrations/`, with GitHub and the chat webhooks faked (`test/support/harness.ts`):
 
 - dispatching: due schedules go out once each, as the App; refusals are recorded and posted; bad crons and ten failures pause;
+- lost runs: the Worker cut off before, during and after sending, and GitHub down: found or sent again, once;
 - webhooks: signatures, installs and uninstalls pausing and resuming schedules, finished runs updating records and posting once;
 - sign-in: the state check, sessions, signing out, deleting one's data;
 - the API and access: only repos GitHub lists for the person, push access to change anything, no cross-site changes.
@@ -77,6 +79,7 @@ src/index.ts              fetch + scheduled entry points, routing
 src/env.ts                bindings, secrets and limits
 src/dispatcher.ts         the tick: find due schedules, claim, dispatch, record
 src/clock.ts              alarm that runs the tick on the minute
+src/pendingRuns.ts        runs GitHub never answered for: find them there, or send them again
 src/cron.ts               cron parser, next-run in a time zone, descriptions
 src/githubCron.ts         how late GitHub's own cron runs were
 src/github.ts             App JWT, installation tokens, dispatch
