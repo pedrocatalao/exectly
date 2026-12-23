@@ -6,6 +6,7 @@ import { githubCron, withLateness } from '../githubCron.ts';
 import type { Env } from '../env.ts';
 import { dispatchWorkflow, gh, installationToken } from '../github.ts';
 import { rememberByHand } from '../runsByHand.ts';
+import { rememberInputs } from '../startedHere.ts';
 import { HttpError, json } from '../util.ts';
 import { type GhRun, toRun } from '../live.ts';
 import { listDispatchable, listWorkflows } from '../workflows.ts';
@@ -164,6 +165,7 @@ export async function dispatchNow(req: Request, env: Env, session: Session, acce
 
   const r = await dispatchWorkflow(session.accessToken, repo.owner, repo.name, workflow.id, ref, inputs);
   if (r.error) throw new HttpError(502, `GitHub refused the dispatch (${r.status}): ${r.error}`);
+  await rememberInputs(env, r.runId, inputs);
   await rememberByHand(env, r.runId, repo.id, workflow.id, session.user.login);
   if (typeof caches !== 'undefined') await caches.default.delete(new Request(`${env.APP_URL}/__cache/repo-actions-tz/${repo.id}`));
   return json({ ok: true, html_url: r.htmlUrl });

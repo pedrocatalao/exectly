@@ -150,3 +150,13 @@ test('a run started by hand whose end GitHub never told is forgotten after a wee
   await pruneData(w.env, NOW);
   assert.deepEqual(w.db.rows(`SELECT workflow_run_id FROM runs_by_hand`), [{ workflow_run_id: 2 }]);
 });
+
+test('what a run was sent with is kept as long as runs are', async (t) => {
+  const w = world();
+  t.after(w.done);
+  const add = (id: number, days: number) => w.db.db.prepare(`INSERT INTO started_here (workflow_run_id, inputs_json, started_at) VALUES (?, '{}', ?)`).run(id, NOW - days * 86_400_000);
+  add(1, 31);
+  add(2, 29);
+  await pruneData(w.env, NOW);
+  assert.deepEqual(w.db.rows(`SELECT workflow_run_id FROM started_here`), [{ workflow_run_id: 2 }]);
+});

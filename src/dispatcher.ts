@@ -129,7 +129,14 @@ async function dispatchDue(env: Env, rows: Dispatchable[], now: number): Promise
   );
 }
 
-type Entry = { schedule: ScheduleRow; kind: 'schedule' | 'manual'; scheduledFor: number; result: Dispatched };
+type Entry = {
+  schedule: ScheduleRow;
+  kind: 'schedule' | 'manual';
+  scheduledFor: number;
+  result: Dispatched;
+  /** The schedule was edited since it was sent, so what it was sent with isn't known any more. */
+  edited?: boolean;
+};
 
 /**
  * What GitHub answered: a run it took, or refused, is recorded and no longer pending. One it had no answer for
@@ -242,6 +249,11 @@ export async function recordRuns(env: Env, entries: Entry[], pendingIds: number[
        ON CONFLICT DO NOTHING RETURNING id, schedule_id`,
     ).bind(JSON.stringify(rows)),
     env.DB.prepare(`DELETE FROM pending_runs WHERE id IN (SELECT value FROM json_each(?))`).bind(JSON.stringify(pendingIds)),
+    // What they were sent with, for the chains that ask (see startedHere.ts).
+    env.DB.prepare(
+      `INSERT OR IGNORE INTO started_here (workflow_run_id, inputs_json, started_at)
+       SELECT value->>'id', value->>'inputs', value->>'at' FROM json_each(?)`,
+    ).bind(JSON.stringify(entries.filter((e) => e.result.runId && !e.edited).map((e) => ({ id: e.result.runId, inputs: JSON.stringify(parseInputs(e.schedule.inputs_json)), at: e.result.dispatchedAt })))),
   ]);
   return entries.map((e) => recorded.results.find((r) => r.schedule_id === e.schedule.id)?.id ?? 0);
 }

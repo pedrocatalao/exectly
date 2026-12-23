@@ -303,7 +303,7 @@ export function branchHint(refInput, target) {
     const branch = refInput.value || refInput.defaultBranch || '';
     const starts = (state.chains || []).filter((a) => a.enabled && a.steps[0]?.repo_id === repoId && a.steps[0]?.workflow_id === workflowId);
     const here = starts.filter((a) => a.trigger_branch === branch);
-    const names = (list) => listWords(list.map((a) => a.name));
+    const names = (list) => listWords(list.map((a) => (Object.keys(a.trigger_inputs || {}).length ? `${a.name} (only with ${Object.entries(a.trigger_inputs).map(([k, v]) => `${k} = ${v}`).join(', ')})` : a.name)));
     if (!starts.length || !branch) small.textContent = 'The workflow runs from this branch.';
     else if (here.length) small.textContent = `The workflow runs from this branch. When it finishes on ${branch}, it also starts ${names(here)}.`;
     else {

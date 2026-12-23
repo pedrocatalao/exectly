@@ -1,5 +1,5 @@
 // Runs chains: starts a run (when its trigger workflow finishes, or from
-// Start chain), dispatches each step on the path as the one before it finishes, and
+// Run now), dispatches each step on the path as the one before it finishes, and
 // finishes the run. The workflow_run webhook moves a run along; a check every
 // minute catches steps whose webhook never came. Every step is dispatched as
 // the App, so GitHub shows exectly-at[bot].
@@ -10,6 +10,7 @@ import type { Env } from './env.ts';
 import { rememberByHand } from './runsByHand.ts';
 import { GitHubError, dispatchWorkflow, gh, installationToken } from './github.ts';
 import type { GhRun } from './live.ts';
+import { hadInputs, inputSpecs, sentInputs } from './startedHere.ts';
 
 export interface ChainRow {
   id: number;
@@ -20,6 +21,8 @@ export interface ChainRow {
   trigger_workflow_id: number;
   trigger_branch: string;
   trigger_outside: number;
+  /** Null: any run of the trigger starts it. Otherwise only one Exectly started, with these inputs (JSON; {} for any). */
+  trigger_inputs: string | null;
   tags_json: string;
   enabled: number;
   pause_kind: string | null;
@@ -79,7 +82,7 @@ async function isRunning(env: Env, chainId: number): Promise<boolean> {
 }
 
 /**
- * Start chain: start a run that dispatches the trigger workflow itself, with these
+ * Run now: start a run that dispatches the trigger workflow itself, with these
  * inputs, unless the last run is still going. Returns the run's id, or null if it was busy.
  */
 export async function startChain(env: Env, a: ChainRow, startedBy: string, inputs: Record<string, string>): Promise<number | null> {
@@ -103,16 +106,21 @@ export async function startChain(env: Env, a: ChainRow, startedBy: string, input
 export async function onRunFinished(env: Env, repoId: number, r: GhRun): Promise<void> {
   if (r.status !== 'completed' || !r.head_branch) return;
   const autos = await env.DB.prepare(
-    `SELECT * FROM chains WHERE trigger_repo_id = ? AND trigger_workflow_id = ? AND trigger_branch = ? AND enabled = 1 ORDER BY id LIMIT ?`,
+    `SELECT * FROM chains WHERE trigger_repo_id = ? AND trigger_workflow_id = ? AND trigger_branch = ? AND enabled = 1 ORDER BY id`,
   )
-    .bind(repoId, r.workflow_id, r.head_branch, MAX_STARTS_PER_RUN)
+    .bind(repoId, r.workflow_id, r.head_branch)
     .all<ChainRow>();
   const now = Date.now();
   // A run of code from another repo (a pull request from a fork) starts only chains that allow it.
   const outside = r.head_repository != null && r.head_repository.id !== repoId;
+  const sent = autos.results.some((a) => a.trigger_inputs !== null) ? await sentInputs(env, r.id) : null;
+  let starts = 0;
   for (const a of autos.results) {
+    if (starts >= MAX_STARTS_PER_RUN) break;
     if (outside && !a.trigger_outside) continue;
     if (nextStep(parseSteps(a.steps_json), 0, r.conclusion) < 0) continue; // nothing follows this result
+    if (!(await startsFrom(env, a, sent).catch((e) => (console.error('chain start', a.id, e), false)))) continue;
+    starts++;
     const busy = await isRunning(env, a.id);
     const run = await env.DB.prepare(
       `INSERT OR IGNORE INTO chain_runs (chain_id, kind, trigger_run_id, trigger_attempt, started_at, steps_json, status, error, completed_at)
@@ -135,6 +143,16 @@ export async function onRunFinished(env: Env, repoId: number, r: GhRun): Promise
       console.error('chain start', a.id, e);
     }
   }
+}
+
+/** Whether a chain starts from a run sent with these inputs (null: not started by Exectly). */
+async function startsFrom(env: Env, a: ChainRow, sent: Record<string, string> | null): Promise<boolean> {
+  if (a.trigger_inputs === null) return true;
+  if (!sent) return false;
+  const wanted: Record<string, string> = JSON.parse(a.trigger_inputs);
+  // The workflow's defaults matter only for inputs the run wasn't sent.
+  if (Object.keys(wanted).every((k) => Object.hasOwn(sent, k))) return hadInputs(wanted, sent, {});
+  return hadInputs(wanted, sent, await inputSpecs(env, { ...parseSteps(a.steps_json)[0], accountId: a.account_id }));
 }
 
 /** Do whatever the run needs next: start its next step, or finish it. Returns the step, if it couldn't be started. */
@@ -214,7 +232,7 @@ async function dispatchStep(env: Env, runId: number, index: number, step: Step, 
   )
     .bind(status || (error ? 0 : 200), error, runIdOnGitHub, htmlUrl, error ? null : 'queued', Date.now(), claimed.id)
     .run();
-  // The trigger, from Start chain: its schedules' channels hear of it, not the chain's.
+  // The trigger, from Run now: its schedules' channels hear of it, not the chain's.
   if (!error && index === 0 && startedBy) await rememberByHand(env, runIdOnGitHub, step.repo_id, step.workflow_id, startedBy);
   if (!error) return null;
   await finish(env, runId, 'failed', `${index === 0 ? 'The trigger' : `Step ${index + 1}`}: ${error}`);

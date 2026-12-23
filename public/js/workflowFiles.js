@@ -17,9 +17,19 @@ export function openRunDialog(repo, w, chain = null, started = null) {
   if (!chain) refInput.load(repo.id);
   const inputsBox = h('div');
   const entries = Object.entries(w.inputs || {});
-  if (entries.length) inputsBox.append(h('fieldset', {}, h('legend', {}, 'Inputs'), entries.map(([name, spec]) => inputField(name, spec, chain?.steps[0].inputs?.[name]))));
+  // The inputs a chain starts only with are fixed: with others it isn't a run of that chain.
+  const field = (name, spec) => {
+    const fixed = chain?.trigger_inputs?.[name];
+    const box = inputField(name, spec, fixed ?? chain?.steps[0].inputs?.[name]);
+    if (fixed !== undefined) {
+      box.querySelector('[data-input]').disabled = true;
+      box.title = 'This chain only runs with this value';
+    }
+    return box;
+  };
+  if (entries.length) inputsBox.append(h('fieldset', {}, h('legend', {}, 'Inputs'), entries.map(([name, spec]) => field(name, spec))));
   const errorBox = h('span', { class: 'form-error', role: 'alert' });
-  const submit = h('button', { class: 'btn primary', type: 'submit' }, chain ? 'Start chain' : 'Run now');
+  const submit = h('button', { class: 'btn primary', type: 'submit' }, 'Run now');
   const dialog = h(
     'dialog',
     { class: 'dialog' },
@@ -45,7 +55,7 @@ export function openRunDialog(repo, w, chain = null, started = null) {
           }
         },
       },
-      h('h2', {}, chain ? `Start ${chain.name}` : `Run ${w.name}`),
+      h('h2', {}, `Run ${chain ? chain.name : w.name}`),
       chain
         ? h('p', { class: 'muted' }, 'Runs ', h('strong', {}, w.name), ` on ${chain.trigger_branch} first, then the rest of the chain.`)
         : h('p', { class: 'muted' }, `${repo.full_name} · ${w.path.replace('.github/workflows/', '')}`),
