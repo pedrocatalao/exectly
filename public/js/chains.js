@@ -2,7 +2,7 @@
 
 import { chainStepState, runPath } from './chainFlow.js';
 import { chainForm, repoWorkflowsFor } from './chainForm.js';
-import { api, h, icon, pill, state, toast } from './core.js';
+import { api, h, icon, listWords, pill, state, toast } from './core.js';
 import { expectRun } from './data.js';
 import { ask } from './dialogs.js';
 import { spanOf } from './flow.js';
@@ -65,16 +65,23 @@ export function chainRunState(r) {
   );
 }
 
+/** Which of its trigger's runs start it, if not all: "started by Exectly with target = dev". */
+export function chainOnly(a) {
+  if (!a.trigger_inputs) return '';
+  const pairs = Object.entries(a.trigger_inputs).map(([k, v]) => `${k} = ${v}`);
+  return `started by Exectly${pairs.length ? ` with ${listWords(pairs)}` : ''}`;
+}
+
 /** "When Build notes finishes (notes, main)": what starts it. */
 export function chainTrigger(a) {
   const t = a.steps[0];
-  return t ? `When ${t.workflow_name} finishes · ${t.repo}, ${a.trigger_branch}` : '';
+  return t ? `When ${t.workflow_name} finishes${a.trigger_inputs ? `, ${chainOnly(a)}` : ''} · ${t.repo}, ${a.trigger_branch}` : '';
 }
 
 const canStart = (a) => a.can_write && a.steps[0]?.dispatchable !== false;
 
 export function chainGear(a) {
-  return h('a', { class: 'row-icon', href: `/chain/${a.id}`, 'aria-label': 'Chain details', title: 'This chain: its settings and runs, and Start chain, Pause and Delete' }, icon('gear', 'glyph'));
+  return h('a', { class: 'row-icon', href: `/chain/${a.id}`, 'aria-label': 'Chain details', title: 'This chain: its settings and runs, and Run now, Pause and Delete' }, icon('gear', 'glyph'));
 }
 
 /** A chain on its trigger's row, like a schedule there: its name (what follows, on hover) and how it
@@ -114,7 +121,7 @@ export function chainRunPill(r) {
 
 /** The runs, one line each: how it went, when, how it started, and the path it took. */
 export function chainRuns(a) {
-  if (!a.runs.length) return h('p', { class: 'muted' }, a.steps[0] ? `No runs yet. It starts the next time ${a.steps[0].workflow_name} finishes on ${a.trigger_branch}.` : 'No runs yet.');
+  if (!a.runs.length) return h('p', { class: 'muted' }, a.steps[0] ? `No runs yet. It starts the next time ${a.steps[0].workflow_name} finishes on ${a.trigger_branch}${a.trigger_inputs ? `, ${chainOnly(a)}` : ''}.` : 'No runs yet.');
   return h(
     'div',
     { class: 'chain-runs' },
@@ -145,7 +152,7 @@ export function chainRuns(a) {
   );
 }
 
-/** A chain's window. A refresh passes its form back in, so a Pause or a Start chain doesn't lose what's being edited. */
+/** A chain's window. A refresh passes its form back in, so a Pause or a Run now doesn't lose what's being edited. */
 export async function fillChainModal(dialog, id, form = null) {
   const body = dialog.querySelector('.modal-body');
   const [{ chain: a }] = await Promise.all([api(`/chains/${id}`), loadRepos()]);
@@ -216,7 +223,7 @@ function chainView(a, dialog, form, runsBox) {
           }, 'danger', 'Stop this run: no more of its steps start'),
         !going &&
           canStart(a) &&
-          act('Start chain', async () => {
+          act('Run now', async () => {
             const repo = state.repos.find((r) => r.id === trig.repo_id);
             const w = repo && (await repoWorkflowsFor(repo)).find((x) => x.id === trig.workflow_id);
             if (!w?.dispatchable) throw new Error(`Exectly can’t start ${trig.workflow_name}: ${w ? 'it has no workflow_dispatch trigger any more' : 'it can’t be found any more'}`);
@@ -259,7 +266,7 @@ function chainView(a, dialog, form, runsBox) {
     h(
       'div',
       { class: 'summary' },
-      tile('Starts', trig ? `When ${trig.workflow_name} finishes` : '—', trig ? `${trig.owner}/${trig.repo} · on ${a.trigger_branch}${canStart(a) ? ' · or Start chain' : ''}` : ''),
+      tile('Starts', trig ? `When ${trig.workflow_name} finishes` : '—', trig ? `${trig.owner}/${trig.repo} · on ${a.trigger_branch}${a.trigger_inputs ? ` · only if ${chainOnly(a)}` : ''}${canStart(a) ? ' · or Run now' : ''}` : ''),
       tile('Last run', last ? pill(...chainRunPill(last)) : 'never', last ? absTime(last.started_at) : ''),
       tile('Succeeded', done.length ? `${done.filter((r) => r.status === 'succeeded').length} of ${done.length}` : '—', done.length ? 'of its latest runs' : 'no finished runs yet'),
     ),

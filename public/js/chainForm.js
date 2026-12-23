@@ -2,7 +2,7 @@
 
 import { chainFlow } from './chainFlow.js';
 import { WHEN_WORDS } from './chains.js';
-import { api, h, icon, infoTip, state, toast } from './core.js';
+import { api, h, icon, infoTip, listWords, state, toast } from './core.js';
 import { fetchActions } from './data.js';
 import { notifyPicker } from './notify.js';
 import { navigate } from './router.js';
@@ -60,7 +60,7 @@ function workflowPicker({ repos, sameAs, usedAt, onPick, trigger = () => false }
 
   const option = (r, w, showRepo) => {
     const file = w.path.replace('.github/workflows/', '');
-    // The trigger starts the chain by finishing, so it needs no workflow_dispatch (only Start chain does).
+    // The trigger starts the chain by finishing, so it needs no workflow_dispatch (only Run now does).
     const off = w.state !== 'active' || (!w.dispatchable && !trigger());
     const used = usedAt(r.id, w.id);
     return h(
@@ -72,7 +72,7 @@ function workflowPicker({ repos, sameAs, usedAt, onPick, trigger = () => false }
         onclick: () => !off && pick(r, w),
       },
       h('div', {}, h('div', {}, w.name), h('div', { class: 'sub' }, showRepo ? `${r.full_name} · ${file}` : file)),
-      off ? h('span', { class: 'badge' }, w.state !== 'active' ? w.state.replace(/_/g, ' ') : 'no workflow_dispatch') : used ? h('span', { class: 'badge' }, used) : !w.dispatchable && h('span', { class: 'badge', title: 'It starts the chain when it finishes; Start chain can’t start it' }, 'no workflow_dispatch'),
+      off ? h('span', { class: 'badge' }, w.state !== 'active' ? w.state.replace(/_/g, ' ') : 'no workflow_dispatch') : used ? h('span', { class: 'badge' }, used) : !w.dispatchable && h('span', { class: 'badge', title: 'It starts the chain when it finishes; Run now can’t start it' }, 'no workflow_dispatch'),
     );
   };
 
@@ -182,19 +182,86 @@ function workflowPicker({ repos, sameAs, usedAt, onPick, trigger = () => false }
   };
 }
 
+/** Whether an input can hold a value. */
+const fits = (spec, v) => (spec.type === 'boolean' ? v === 'true' || v === 'false' : spec.type === 'choice' ? spec.options.includes(v) : spec.type !== 'number' || !Number.isNaN(Number(v)));
 /** The inputs to carry from one workflow to the one that replaces it: those set to something else than
  * their default, where the new workflow has an input of that name that can hold the value. */
 function keptInputs(from, values, to) {
-  const fits = (spec, v) => (spec.type === 'boolean' ? v === 'true' || v === 'false' : spec.type === 'choice' ? spec.options.includes(v) : spec.type !== 'number' || !Number.isNaN(Number(v)));
   const usual = (spec) => String(spec?.default ?? (spec?.type === 'boolean' ? 'false' : ''));
   return Object.fromEntries(Object.entries(values).filter(([name, v]) => to?.[name] && v !== usual(from?.[name]) && fits(to[name], v)));
+}
+
+/**
+ * The trigger only: whether any of its runs start the chain, or just the ones Exectly started, and then only with
+ * the inputs picked here (what the others were is free). `any` is what shows under the first choice.
+ */
+function startsAfter(initial, any) {
+  let only = Boolean(initial);
+  let w = null;
+  let fields = new Map(); // name -> its field
+  let gone = []; // saved ones the workflow doesn't take any more
+  const name = `starts-after-${Math.random().toString(36).slice(2)}`;
+  const radio = (value) => h('input', { type: 'radio', name, checked: only === value, onchange: () => ((only = value), draw()) });
+  const anyRadio = radio(false);
+  const onlyRadio = radio(true);
+  const more = h('div', { class: 'starts-inputs' });
+  const box = h(
+    'fieldset',
+    { class: 'modes starts-after', hidden: true },
+    h('legend', {}, 'Starts after'),
+    h('label', {}, anyRadio, ' Any run of this workflow'),
+    any,
+    h('label', {}, onlyRadio, ' Only runs started by Exectly ', infoTip('By a schedule here, or with Run now. A push, a pull request or a run started on GitHub doesn’t start the chain.')),
+    more,
+  );
+  const add = (k, value) => {
+    const el = inputField(k, { ...w.inputs[k], description: '', required: false }, value);
+    const input = el.querySelector('[data-input]');
+    if (input.type !== 'checkbox') input.required = true; // an empty one would mean nothing
+    fields.set(k, el);
+  };
+  const draw = () => {
+    anyRadio.checked = !only;
+    onlyRadio.checked = only;
+    onlyRadio.disabled = !w?.dispatchable;
+    any.hidden = only;
+    more.hidden = !only;
+    if (!only) return more.replaceChildren(); // a hidden required field would block saving
+    const rest = Object.keys(w?.inputs || {}).filter((k) => !fields.has(k));
+    more.replaceChildren(
+      gone.length ? h('p', { class: 'hint warn-text' }, `This workflow doesn’t take ${listWords(gone)} (any more).`) : '',
+      ...[...fields].map(([k, el]) => h('div', { class: 'starts-input' }, el, h('button', { class: 'btn icon-btn', type: 'button', 'aria-label': `Remove ${k}`, title: 'Remove', onclick: () => (fields.delete(k), draw()) }, icon('trash', 'glyph')))),
+      rest.length
+        ? h('div', { class: 'notify-add' }, h('select', { 'data-placeholder': '+ Only with this input', onchange: (e) => (e.target.value && add(e.target.value), draw()) }, h('option', { value: '' }, '+ Only with this input'), rest.map((k) => h('option', { value: k }, k))))
+        : '',
+      fields.size && rest.length ? h('p', { class: 'hint' }, 'Inputs not listed here can be anything.') : '',
+    );
+  };
+  return {
+    box,
+    /** Another workflow was picked: what it can't take is dropped. */
+    set(next) {
+      const had = w ? collectInputs(more) : initial || {};
+      w = next;
+      if (!w.dispatchable) only = false;
+      fields = new Map();
+      gone = [];
+      for (const [k, v] of Object.entries(had)) {
+        if (w.inputs?.[k] && fits(w.inputs[k], v)) add(k, v);
+        else gone.push(`${k} = ${v}`);
+      }
+      box.hidden = false;
+      draw();
+    },
+    value: () => (only ? collectInputs(more) : null),
+  };
 }
 
 /**
  * The chain's form, in the same order as a schedule's: what runs, then its tags
  * and notifications. What runs is the flow (scaled down to fit) and, under it,
  * the picked step's editor (its workflow, branch, inputs, and when it runs; the
- * trigger has no inputs, as Start chain asks for them). Clicking
+ * trigger has no inputs, as Run now asks for them). Clicking
  * a box picks the step to edit; a (+) beside one adds a step after it, or
  * connects a loose one. Removing a step, or cutting a line, leaves what came
  * after it loose: it can't be saved until it's connected or removed. Steps are
@@ -357,8 +424,9 @@ export function chainForm({ chain, account, prefill = {}, onCancel } = {}) {
     n.outsideBox = !parent && h('input', { type: 'checkbox', role: 'switch', checked: !!chain?.trigger_outside });
     const outsideField =
       n.outsideBox &&
-      h('label', { class: 'check step-outside', hidden: true }, n.outsideBox, 'Also run when triggered from outside its repo',
+      h('label', { class: 'check step-outside' }, n.outsideBox, 'Also run when triggered from outside its repo',
         infoTip('For example, pull requests from forks. Off, only runs from this repo start the chain.'));
+    n.starts = !parent && startsAfter(chain?.trigger_inputs, outsideField);
     const details = h('div', { class: 'step-details', hidden: true }, inputsBox);
     let shown = null; // the workflow whose inputs are in the form
     const picker = workflowPicker({
@@ -386,7 +454,7 @@ export function chainForm({ chain, account, prefill = {}, onCancel } = {}) {
         const entries = Object.entries(w.inputs || {});
         inputsBox.replaceChildren(
           isTrigger()
-            ? w.dispatchable ? '' : h('p', { class: 'hint' }, 'It has no workflow_dispatch trigger, so Start chain can’t start it: the chain starts only when it finishes.')
+            ? w.dispatchable ? '' : h('p', { class: 'hint' }, 'It has no workflow_dispatch trigger, so Exectly can’t start it: the chain starts when any of its runs finishes.')
             : entries.length
               ? h('fieldset', {}, h('legend', {}, 'Inputs'), entries.map(([name, spec]) => inputField(name, spec, inputs[name])))
               : h('p', { class: 'hint' }, 'This workflow takes no inputs.'),
@@ -395,7 +463,7 @@ export function chainForm({ chain, account, prefill = {}, onCancel } = {}) {
         details.replaceChildren(inputsBox); // in place of the note that the last one can't be found
         details.hidden = isTrigger() && w.dispatchable;
         branchField.hidden = false;
-        if (outsideField) outsideField.hidden = false;
+        n.starts?.set?.(w);
         if (root) draw(); // the box shows its name
       },
     });
@@ -407,7 +475,7 @@ export function chainForm({ chain, account, prefill = {}, onCancel } = {}) {
       parent ? [cond, looseHint] : h('span', { class: 'sub' }, 'the chain starts when it finishes'),
       parent && h('span', { class: 'step-tools' }, disconnect, remove),
     );
-    n.card = h('div', { class: 'chain-step' }, head, h('div', { class: 'step-main' }, h('div', { class: 'field' }, h('span', {}, 'Workflow'), picker.box), branchField), outsideField, details);
+    n.card = h('div', { class: 'chain-step' }, head, h('div', { class: 'step-main' }, h('div', { class: 'field' }, h('span', {}, 'Workflow'), picker.box), branchField), n.starts && n.starts.box, details);
     n.number = (i) => (no.textContent = i < 0 ? 'Not connected' : i === 0 ? 'Trigger' : `Step ${i + 1}`);
     n.value = () => {
       const v = picker.value;
@@ -418,7 +486,7 @@ export function chainForm({ chain, account, prefill = {}, onCancel } = {}) {
       shown = null;
       details.hidden = true;
       branchField.hidden = true;
-      if (outsideField) outsideField.hidden = true;
+      if (n.starts) n.starts.box.hidden = true;
       inputsBox.replaceChildren();
     };
     if (init.repo_id) {
@@ -473,7 +541,7 @@ export function chainForm({ chain, account, prefill = {}, onCancel } = {}) {
         }
         const steps = chained.map((n) => ({ ...n.value(), parent: n.parent ? chained.indexOf(n.parent) : null }));
         submit.disabled = true;
-        const body = { name: nameInput.value, steps, tags: tags.value(), trigger_outside: root.outsideBox.checked, notify: notify.value() };
+        const body = { name: nameInput.value, steps, tags: tags.value(), trigger_outside: root.outsideBox.checked, trigger_inputs: root.starts.value(), notify: notify.value() };
         try {
           if (editing) {
             await api(`/chains/${chain.id}`, { method: 'PATCH', body });

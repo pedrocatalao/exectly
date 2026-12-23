@@ -198,6 +198,42 @@ test('a chain keeps no inputs for its trigger: starting it sends the ones given 
   assert.deepEqual(sent, [{ env: 'prod' }, { env: 'staging' }]);
 });
 
+test('a chain that starts only with certain inputs: checked when saved, sent by its Run now, and matched to the workflow’s own', async (t) => {
+  const w = await setup(t);
+  appWorkflows(w);
+  let runs = 7200;
+  w.github
+    .on('POST /app/installations/*/access_tokens', { token: 'installation-token', expires_at: new Date(NOW + 3_600_000).toISOString() })
+    .on('POST /repos/acme/app/actions/workflows/55/dispatches', () => Response.json({ workflow_run_id: ++runs, run_url: '', html_url: '' }));
+  const steps = [{ repo_id: 11, workflow_id: 55 }];
+  const save = (trigger_inputs: unknown) => w.request('/api/chains', { cookie: w.cookie, json: { account_id: 100, name: 'Release', steps, trigger_inputs } });
+  const wrong = await save({ nope: 'x' });
+  assert.equal(wrong.status, 400);
+  assert.match(await wrong.text(), /no input “nope”/);
+
+  const made = await save({ env: 'prod' });
+  assert.equal(made.status, 201);
+  const { chain } = (await made.json()) as { chain: { id: number; trigger_inputs: object | null } };
+  assert.deepEqual(chain.trigger_inputs, { env: 'prod' });
+  const change = async (json: object) => {
+    const res = await w.request(`/api/chains/${chain.id}`, { method: 'PATCH', cookie: w.cookie, json });
+    return ((await res.json()) as { chain: { trigger_inputs: object | null } }).chain?.trigger_inputs;
+  };
+  // Left out (Pause, or an older page): it stays.
+  assert.deepEqual(await change({ name: 'Renamed' }), { env: 'prod' });
+  assert.deepEqual(await change({ steps }), { env: 'prod' });
+
+  assert.equal((await w.request(`/api/chains/${chain.id}/run`, { method: 'POST', cookie: w.cookie, json: { inputs: { env: 'staging' } } })).status, 200);
+  assert.deepEqual(w.github.calls.filter((c) => c.url.pathname.endsWith('/dispatches')).map((c) => (c.body as { inputs: object }).inputs), [{ env: 'prod' }]);
+
+  // The workflow's own Run now writes down what it sent.
+  assert.equal((await w.request('/api/repos/11/workflows/55/dispatch', { method: 'POST', cookie: w.cookie, json: { inputs: { env: 'staging' } } })).status, 200);
+  assert.deepEqual(w.db.rows(`SELECT workflow_run_id, inputs_json FROM started_here`), [{ workflow_run_id: 7202, inputs_json: '{"env":"staging"}' }]);
+
+  assert.deepEqual(await change({ steps, trigger_inputs: {} }), {});
+  assert.equal(await change({ steps, trigger_inputs: null }), null);
+});
+
 test('a chain’s old runs in a repo it has since left show only to people who can see that repo', async (t) => {
   const w = await setup(t);
   const step = (repo_id: number, repo: string, workflow_id: number, parent: number | null) => ({
@@ -328,7 +364,7 @@ test('a run started from Exectly posts to the channels of its workflow’s sched
   await event(8888, 'completed', 'success');
   assert.deepEqual(posts, []);
 
-  // A chain's Start chain: its trigger posts to the schedules' channels, though the chain itself never posts it.
+  // A chain's Run now: its trigger posts to the schedules' channels, though the chain itself never posts it.
   const res = await w.request('/api/chains', { cookie: w.cookie, json: { account_id: 100, name: 'C', steps: [{ repo_id: 11, workflow_id: 55 }, { repo_id: 11, workflow_id: 55, parent: 0, when: 'failure' }], notify: [{ destination_id: 2, events: ['started', 'succeeded', 'failed'] }] } });
   const { chain } = (await res.json()) as { chain: { id: number } };
   assert.equal((await w.request(`/api/chains/${chain.id}/run`, { method: 'POST', cookie: w.cookie })).status, 200);

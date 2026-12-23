@@ -2,6 +2,7 @@
 // GitHub was down, slow or rate-limited. GitHub takes no key that would make sending twice harmless, so each is
 // looked for on GitHub first, and sent again only if it isn't there. Once a minute, from the cron tick.
 
+import { onRunFinished } from './chainRunner.ts';
 import { CHECK_AFTER_MS, type Dispatchable, type Dispatched, SENDING_MS, dispatchSchedule, settle } from './dispatcher.ts';
 import type { Env } from './env.ts';
 import { GitHubError, gh, installationToken, isTransient } from './github.ts';
@@ -52,7 +53,7 @@ async function checkOne(env: Env, p: PendingRow, now: number): Promise<void> {
   if (!claimed) return;
   const s = await env.DB.prepare(`SELECT s.*, a.installation_id FROM schedules s JOIN accounts a ON a.id = s.account_id WHERE s.id = ?`).bind(p.schedule_id).first<Dispatchable>();
   if (!s) return; // deleted, and this with it
-  const done = (result: Dispatched) => settle(env, [{ pendingId: p.id, schedule: s, kind: 'schedule', scheduledFor: p.scheduled_for, result }], MAX_NOTICES);
+  const done = (result: Dispatched, edited = false) => settle(env, [{ pendingId: p.id, schedule: s, kind: 'schedule', scheduledFor: p.scheduled_for, result, edited }], MAX_NOTICES);
   const giveUp = (why: string) => done({ status: p.last_status, error: why, runId: null, htmlUrl: null, dispatchedAt: p.tried_at, transient: false, gaveUp: true });
   const late = now >= p.give_up_at;
   const before = p.last_error ? `GitHub didn’t take it (${p.last_status || 'no answer'}: ${p.last_error})` : 'Exectly was cut off while sending it';
@@ -72,9 +73,11 @@ async function checkOne(env: Env, p: PendingRow, now: number): Promise<void> {
     return;
   }
   if (found !== 'none') {
-    await done({ status: 200, error: null, runId: found.id, htmlUrl: found.html_url, dispatchedAt: Date.parse(found.created_at), transient: false });
+    await done({ status: 200, error: null, runId: found.id, htmlUrl: found.html_url, dispatchedAt: Date.parse(found.created_at), transient: false }, s.updated_at > p.tried_at);
     // Its webhooks may have come before it was recorded.
     if (found.status === 'in_progress' || found.status === 'completed') await updateRun(env, found, `${s.owner}/${s.repo}`, found.status === 'completed');
+    // So may a chain that starts only from Exectly's runs have missed it; the others don't start twice.
+    if (found.status === 'completed') await onRunFinished(env, s.repo_id, found);
     return;
   }
   if (!s.enabled) return giveUp(`${before}, and the schedule was paused since`);
@@ -96,10 +99,11 @@ async function findRun(env: Env, p: PendingRow, s: Dispatchable, token: string):
   const runs = list.workflow_runs.filter((r) => Date.parse(r.created_at) <= to);
   if (!runs.length) return 'none';
   // Read after GitHub's list, so a run started and recorded meanwhile counts as known.
+  // One that only set off a chain isn't: this may be the lost one, already finished.
   const [known, rivals] = await env.DB.batch<{ id: number }>([
     env.DB.prepare(
       `SELECT value AS id FROM json_each(?) WHERE value IN (SELECT workflow_run_id FROM runs WHERE workflow_run_id IS NOT NULL)
-                                              OR value IN (SELECT workflow_run_id FROM chain_steps WHERE workflow_run_id IS NOT NULL)`,
+                                              OR value IN (SELECT workflow_run_id FROM chain_steps WHERE workflow_run_id IS NOT NULL AND triggered = 0)`,
     ).bind(JSON.stringify(runs.map((r) => r.id))),
     env.DB.prepare(
       `SELECT p.id FROM pending_runs p JOIN schedules s ON s.id = p.schedule_id

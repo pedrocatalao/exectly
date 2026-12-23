@@ -213,7 +213,7 @@ test('a step’s webhook that comes twice moves the run on once; a run no chain 
   assert.equal(await onStepRun(w.env, run(4242, 99, 'completed', 'success'), true), false);
 });
 
-test('Start chain dispatches the trigger itself, and does nothing while the chain is running', async (t) => {
+test('Run now dispatches the trigger itself, and does nothing while the chain is running', async (t) => {
   const w = setup(t);
   const a = chain(w);
   takes(w, 55, 6009);
@@ -401,7 +401,7 @@ test('a channel gets only the events ticked for it, and a cancelled step posts n
   assert.deepEqual(first(posts), ['❌ *W58* failed, nothing runs after it']);
 });
 
-test('Start chain’s trigger is not posted, whether it fails or can’t start', async (t) => {
+test('Run now’s trigger is not posted, whether it fails or can’t start', async (t) => {
   const w = setup(t);
   const a = chain(w, { steps_json: JSON.stringify(STEPS.slice(0, 2)) });
   const posts = await channel(w, a.id, { started: 1, succeeded: 1, failed: 1 });
