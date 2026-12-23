@@ -3,7 +3,7 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { type ChainRow, cancelChainRun, onRunFinished, onStepRun, pruneChainRuns, runChainNow, tickChains } from '../src/chainRunner.ts';
+import { type ChainRow, cancelChainRun, onRunFinished, onStepRun, pruneChainRuns, startChain, tickChains } from '../src/chainRunner.ts';
 import type { GhRun } from '../src/live.ts';
 import { seal } from '../src/util.ts';
 import { NOW, type World, account, world } from './support/harness.ts';
@@ -213,14 +213,14 @@ test('a step’s webhook that comes twice moves the run on once; a run no chain 
   assert.equal(await onStepRun(w.env, run(4242, 99, 'completed', 'success'), true), false);
 });
 
-test('Run now dispatches the trigger itself, and does nothing while the chain is running', async (t) => {
+test('Start chain dispatches the trigger itself, and does nothing while the chain is running', async (t) => {
   const w = setup(t);
   const a = chain(w);
   takes(w, 55, 6009);
 
-  const id = await runChainNow(w.env, a, 'pat');
+  const id = await startChain(w.env, a, 'pat', {});
   assert.ok(id);
-  assert.equal(await runChainNow(w.env, a, 'pat'), null);
+  assert.equal(await startChain(w.env, a, 'pat', {}), null);
 
   assert.deepEqual(dispatchedTo(w), [55]);
   assert.deepEqual(w.db.rows(`SELECT kind, started_by, status FROM chain_runs`), [{ kind: 'manual', started_by: 'pat', status: 'running' }]);
@@ -309,7 +309,7 @@ test('a chain whose account has no installation fails its run instead of calling
   const a = chain(w);
   w.db.db.prepare(`UPDATE accounts SET installation_id = NULL`).run();
 
-  await runChainNow(w.env, a, 'pat');
+  await startChain(w.env, a, 'pat', {});
 
   assert.deepEqual(runs(w), [{ status: 'failed', error: 'The trigger: The App is not installed on this account' }]);
   assert.deepEqual(w.github.made('/dispatches'), []);
@@ -401,15 +401,15 @@ test('a channel gets only the events ticked for it, and a cancelled step posts n
   assert.deepEqual(first(posts), ['❌ *W58* failed, nothing runs after it']);
 });
 
-test('Run now’s trigger is not posted, whether it fails or can’t start', async (t) => {
+test('Start chain’s trigger is not posted, whether it fails or can’t start', async (t) => {
   const w = setup(t);
   const a = chain(w, { steps_json: JSON.stringify(STEPS.slice(0, 2)) });
   const posts = await channel(w, a.id, { started: 1, succeeded: 1, failed: 1 });
   takes(w, 55, 6121);
-  await runChainNow(w.env, a, 'pat');
+  await startChain(w.env, a, 'pat', {});
   await onStepRun(w.env, run(6121, 55, 'completed', 'failure'), true);
   w.github.on('POST /repos/acme/site/actions/workflows/55/dispatches', () => Response.json({ message: 'No ref' }, { status: 422 }));
-  await runChainNow(w.env, a, 'pat');
+  await startChain(w.env, a, 'pat', {});
   assert.deepEqual(posts, []);
 });
 

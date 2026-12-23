@@ -15,7 +15,7 @@ import { MAX_CHAIN_STEPS, MAX_NAME, MAX_TAGS } from '../shared/rules.js';
 const MAX_FLOW_HEIGHT = 340;
 
 /** Every workflow of a repo, as the workflows list has them (read once if the list hasn't yet). */
-async function repoWorkflowsFor(repo) {
+export async function repoWorkflowsFor(repo) {
   const have = state.actions.get(repo.id)?.data?.workflows;
   if (have) return have;
   return (await fetchActions(repo)).workflows;
@@ -60,7 +60,7 @@ function workflowPicker({ repos, sameAs, usedAt, onPick, trigger = () => false }
 
   const option = (r, w, showRepo) => {
     const file = w.path.replace('.github/workflows/', '');
-    // The trigger starts the chain by finishing, so it needs no workflow_dispatch (only Run now does).
+    // The trigger starts the chain by finishing, so it needs no workflow_dispatch (only Start chain does).
     const off = w.state !== 'active' || (!w.dispatchable && !trigger());
     const used = usedAt(r.id, w.id);
     return h(
@@ -72,7 +72,7 @@ function workflowPicker({ repos, sameAs, usedAt, onPick, trigger = () => false }
         onclick: () => !off && pick(r, w),
       },
       h('div', {}, h('div', {}, w.name), h('div', { class: 'sub' }, showRepo ? `${r.full_name} · ${file}` : file)),
-      off ? h('span', { class: 'badge' }, w.state !== 'active' ? w.state.replace(/_/g, ' ') : 'no workflow_dispatch') : used ? h('span', { class: 'badge' }, used) : !w.dispatchable && h('span', { class: 'badge', title: 'It starts the chain when it finishes; Run now can’t start it' }, 'no Run now'),
+      off ? h('span', { class: 'badge' }, w.state !== 'active' ? w.state.replace(/_/g, ' ') : 'no workflow_dispatch') : used ? h('span', { class: 'badge' }, used) : !w.dispatchable && h('span', { class: 'badge', title: 'It starts the chain when it finishes; Start chain can’t start it' }, 'no workflow_dispatch'),
     );
   };
 
@@ -193,7 +193,8 @@ function keptInputs(from, values, to) {
 /**
  * The chain's form, in the same order as a schedule's: what runs, then its tags
  * and notifications. What runs is the flow (scaled down to fit) and, under it,
- * the picked step's editor (its workflow, branch, inputs, and when it runs). Clicking
+ * the picked step's editor (its workflow, branch, inputs, and when it runs; the
+ * trigger has no inputs, as Start chain asks for them). Clicking
  * a box picks the step to edit; a (+) beside one adds a step after it, or
  * connects a loose one. Removing a step, or cutting a line, leaves what came
  * after it loose: it can't be saved until it's connected or removed. Steps are
@@ -381,18 +382,18 @@ export function chainForm({ chain, account, prefill = {}, onCancel } = {}) {
           if (branch && shown === w && !ref.value && [...ref.options].some((o) => o.value === branch)) ref.value = branch;
         });
         n.pendingRef = null;
-        refHint.textContent = isTrigger() ? 'Its runs on this branch start the chain' + (w.dispatchable ? ', and Run now starts it here.' : '.') : '';
+        refHint.textContent = isTrigger() ? 'Its runs on this branch start the chain.' : '';
         const entries = Object.entries(w.inputs || {});
         inputsBox.replaceChildren(
-          !w.dispatchable
-            ? h('p', { class: 'hint' }, 'It has no workflow_dispatch trigger, so Run now can’t start it: the chain starts only when it finishes.')
+          isTrigger()
+            ? w.dispatchable ? '' : h('p', { class: 'hint' }, 'It has no workflow_dispatch trigger, so Start chain can’t start it: the chain starts only when it finishes.')
             : entries.length
-              ? h('fieldset', {}, h('legend', {}, isTrigger() ? 'Inputs, for Run now' : 'Inputs'), entries.map(([name, spec]) => inputField(name, spec, inputs[name])))
+              ? h('fieldset', {}, h('legend', {}, 'Inputs'), entries.map(([name, spec]) => inputField(name, spec, inputs[name])))
               : h('p', { class: 'hint' }, 'This workflow takes no inputs.'),
         );
         n.pendingInputs = null;
         details.replaceChildren(inputsBox); // in place of the note that the last one can't be found
-        details.hidden = false;
+        details.hidden = isTrigger() && w.dispatchable;
         branchField.hidden = false;
         if (outsideField) outsideField.hidden = false;
         if (root) draw(); // the box shows its name
@@ -410,7 +411,7 @@ export function chainForm({ chain, account, prefill = {}, onCancel } = {}) {
     n.number = (i) => (no.textContent = i < 0 ? 'Not connected' : i === 0 ? 'Trigger' : `Step ${i + 1}`);
     n.value = () => {
       const v = picker.value;
-      return v && { repo_id: v.repo.id, workflow_id: v.w.id, ref: ref.value, inputs: v.w.dispatchable ? collectInputs(inputsBox) : {}, when: n.when };
+      return v && { repo_id: v.repo.id, workflow_id: v.w.id, ref: ref.value, inputs: collectInputs(inputsBox), when: n.when };
     };
     n.reset = () => {
       picker.reset();

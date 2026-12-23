@@ -4,7 +4,7 @@ import { getAccess } from '../access.ts';
 import { deleteMe, getSession } from '../auth.ts';
 import type { Env } from '../env.ts';
 import { HttpError, json } from '../util.ts';
-import { cancelChain, createChain, deleteChain, getChain, listChains, runChainNow, updateChain } from './chains.ts';
+import { cancelChain, createChain, deleteChain, getChain, listChains, startChain, updateChain } from './chains.ts';
 import { createDestination, deleteDestination, listDestinations, testDestination, updateDestination } from './destinations.ts';
 import { runFlow, workflowFlow } from './flow.ts';
 import { dispatchNow, me, olderRuns, openLive, repoActions, repoBranches, repoWorkflows } from './repos.ts';
@@ -56,7 +56,7 @@ export async function handleApi(req: Request, env: Env, url: URL): Promise<Respo
     if (method === 'PATCH') return updateChain(req, env, access, id);
     if (method === 'DELETE') return deleteChain(env, access, id);
   }
-  if ((m = /^\/chains\/(\d+)\/run$/.exec(path)) && method === 'POST') return runChainNow(env, session, access, Number(m[1]));
+  if ((m = /^\/chains\/(\d+)\/run$/.exec(path)) && method === 'POST') return startChain(req, env, session, access, Number(m[1]));
   if ((m = /^\/chains\/(\d+)\/cancel$/.exec(path)) && method === 'POST') return cancelChain(env, session, access, Number(m[1]));
   if (path === '/destinations' && method === 'GET') return listDestinations(env, access);
   if (path === '/destinations' && method === 'POST') return createDestination(req, env, session, access);

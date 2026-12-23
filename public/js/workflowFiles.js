@@ -6,16 +6,20 @@ import { editPermissionBanner } from './layout.js';
 import { collectInputs, inputField } from './scheduleForm.js';
 import { branchHint, branchPicker } from './schedules.js';
 
-export function openRunDialog(repo, w) {
+/**
+ * Asks for the branch and inputs, and runs the workflow. With `chain`, it starts that chain by running its
+ * trigger (this workflow): on the chain's branch, as its runs on another one don't start it. `started` is called once it has.
+ */
+export function openRunDialog(repo, w, chain = null, started = null) {
   const refInput = branchPicker(repo.default_branch);
   refInput.defaultBranch = repo.default_branch;
   const refHint = branchHint(refInput, () => ({ repoId: repo.id, workflowId: w.id }));
-  refInput.load(repo.id);
+  if (!chain) refInput.load(repo.id);
   const inputsBox = h('div');
   const entries = Object.entries(w.inputs || {});
-  if (entries.length) inputsBox.append(h('fieldset', {}, h('legend', {}, 'Inputs'), entries.map(([name, spec]) => inputField(name, spec))));
+  if (entries.length) inputsBox.append(h('fieldset', {}, h('legend', {}, 'Inputs'), entries.map(([name, spec]) => inputField(name, spec, chain?.steps[0].inputs?.[name]))));
   const errorBox = h('span', { class: 'form-error', role: 'alert' });
-  const submit = h('button', { class: 'btn primary', type: 'submit' }, 'Run now');
+  const submit = h('button', { class: 'btn primary', type: 'submit' }, chain ? 'Start chain' : 'Run now');
   const dialog = h(
     'dialog',
     { class: 'dialog' },
@@ -27,19 +31,25 @@ export function openRunDialog(repo, w) {
           submit.disabled = true;
           errorBox.textContent = '';
           try {
-            const r = await api(`/repos/${repo.id}/workflows/${w.id}/dispatch`, { method: 'POST', body: { ref: refInput.value, inputs: collectInputs(inputsBox) } });
+            const inputs = collectInputs(inputsBox);
+            const r = chain
+              ? await api(`/chains/${chain.id}/run`, { method: 'POST', body: { inputs } })
+              : await api(`/repos/${repo.id}/workflows/${w.id}/dispatch`, { method: 'POST', body: { ref: refInput.value, inputs } });
             dialog.close();
-            toast(runStarted(`Started ${w.name}`, r.html_url));
+            toast(chain ? `Started ${chain.name}` : runStarted(`Started ${w.name}`, r.html_url));
             expectRun(repo);
+            started?.();
           } catch (e) {
             errorBox.textContent = e.message;
             submit.disabled = false;
           }
         },
       },
-      h('h2', {}, `Run ${w.name}`),
-      h('p', { class: 'muted' }, `${repo.full_name} · ${w.path.replace('.github/workflows/', '')}`),
-      h('label', { class: 'field' }, h('span', {}, 'Branch'), refInput, refHint),
+      h('h2', {}, chain ? `Start ${chain.name}` : `Run ${w.name}`),
+      chain
+        ? h('p', { class: 'muted' }, 'Runs ', h('strong', {}, w.name), ` on ${chain.trigger_branch} first, then the rest of the chain.`)
+        : h('p', { class: 'muted' }, `${repo.full_name} · ${w.path.replace('.github/workflows/', '')}`),
+      !chain && h('label', { class: 'field' }, h('span', {}, 'Branch'), refInput, refHint),
       inputsBox,
       h('div', { class: 'form-foot' }, errorBox, h('button', { class: 'btn ghost', type: 'button', onclick: () => dialog.close() }, 'Cancel'), submit),
     ),
