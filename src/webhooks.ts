@@ -117,7 +117,11 @@ async function onWorkflowRun(env: Env, e: WorkflowRunEvent): Promise<void> {
   }
   await announceByHand(env, r, e.repository.full_name, e.action === 'completed');
   if (ofChain) return;
-  // Only runs we dispatched have a row; for every other run this matches nothing.
+  await updateRun(env, r, e.repository.full_name, e.action === 'completed');
+}
+
+/** Bring a schedule's run up to date with GitHub's, and post what's new. Only runs we dispatched have a row; for every other run this matches nothing. */
+export async function updateRun(env: Env, r: GhRun, repo: string, completed: boolean): Promise<void> {
   const row = await env.DB.prepare(
     `UPDATE runs SET status = ?, conclusion = ?, html_url = COALESCE(html_url, ?),
             started_at = COALESCE(started_at, ?), completed_at = ?
@@ -129,11 +133,11 @@ async function onWorkflowRun(env: Env, e: WorkflowRunEvent): Promise<void> {
       r.conclusion,
       r.html_url,
       r.run_started_at ? Date.parse(r.run_started_at) : null,
-      e.action === 'completed' ? Date.parse(r.updated_at) : null,
+      completed ? Date.parse(r.updated_at) : null,
       r.id,
     )
     .first<{ id: number; schedule_id: number; notified: number; started_at: number | null; completed_at: number | null }>();
-  if (row) await announce(env, e, row);
+  if (row) await announce(env, r, repo, completed, row);
 }
 
 /**
@@ -144,18 +148,19 @@ async function onWorkflowRun(env: Env, e: WorkflowRunEvent): Promise<void> {
  */
 async function announce(
   env: Env,
-  e: WorkflowRunEvent,
+  r: GhRun,
+  repo: string,
+  completed: boolean,
   row: { id: number; schedule_id: number; notified: number; started_at: number | null; completed_at: number | null },
 ): Promise<void> {
-  const r = e.workflow_run;
-  const result = e.action === 'completed' ? conclusionEvent(r.conclusion) : null;
+  const result = completed ? conclusionEvent(r.conclusion) : null;
   const due: NotifyEvent[] = ['started' as const, ...(result ? [result] : [])].filter((ev) => !(row.notified & EVENT_BIT[ev]));
   if (!due.length) return;
   const bits = due.reduce((acc, ev) => acc | EVENT_BIT[ev], 0);
   const claimed = await env.DB.prepare(`UPDATE runs SET notified = notified | ? WHERE id = ? AND notified = ?`).bind(bits, row.id, row.notified).run();
   if (!claimed.meta.changes) return; // another delivery of this event got there first
   const seconds = row.started_at && row.completed_at ? (row.completed_at - row.started_at) / 1000 : null;
-  const notice = { workflow: r.name || r.display_title, repo: e.repository.full_name, ref: r.head_branch, number: r.run_number, seconds, url: r.html_url };
+  const notice = { workflow: r.name || r.display_title, repo, ref: r.head_branch, number: r.run_number, seconds, url: r.html_url };
   try {
     await notifySchedules(env, due.map((event) => ({ scheduleId: row.schedule_id, notice: { ...notice, event }, startedAt: row.started_at })));
   } catch (err) {

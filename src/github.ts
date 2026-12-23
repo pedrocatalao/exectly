@@ -15,7 +15,7 @@ export class GitHubError extends Error {
 /** The REST API version every call asks for, unless it names another. */
 const API_VERSION = '2022-11-28';
 
-export function ghFetch(token: string, method: string, path: string, body?: unknown, apiVersion = API_VERSION): Promise<Response> {
+export function ghFetch(token: string, method: string, path: string, body?: unknown, apiVersion = API_VERSION, signal?: AbortSignal): Promise<Response> {
   const headers: Record<string, string> = {
     authorization: `Bearer ${token}`,
     accept: 'application/vnd.github+json',
@@ -23,11 +23,11 @@ export function ghFetch(token: string, method: string, path: string, body?: unkn
     'user-agent': USER_AGENT,
   };
   if (body !== undefined) headers['content-type'] = 'application/json';
-  return fetch(API + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+  return fetch(API + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal });
 }
 
-export async function gh<T>(token: string, method: string, path: string, body?: unknown): Promise<T> {
-  const res = await ghFetch(token, method, path, body);
+export async function gh<T>(token: string, method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+  const res = await ghFetch(token, method, path, body, API_VERSION, signal);
   if (!res.ok) throw new GitHubError(res.status, await errorMessage(res));
   if (res.status === 204) return undefined as T;
   return (await res.json()) as T;
@@ -56,6 +56,12 @@ export async function ghPaged<T>(token: string, path: string, key: string, maxPa
   }
   return out;
 }
+
+/**
+ * How long GitHub gets to answer when a run is started. A scheduled run without an answer by then is looked
+ * for a minute after it was sent (see pendingRuns.ts), so this must end well before that.
+ */
+export const SEND_TIMEOUT_MS = 20_000;
 
 // ---- App authentication ----
 
@@ -136,6 +142,8 @@ export async function installationToken(env: Env, installationId: number): Promi
     await appJwt(env),
     'POST',
     `/app/installations/${installationId}/access_tokens`,
+    undefined,
+    AbortSignal.timeout(SEND_TIMEOUT_MS),
   );
   tokenCache.set(installationId, { token: r.token, expiresAt: Date.parse(r.expires_at) });
   return r.token;
@@ -182,7 +190,7 @@ export async function dispatchWorkflow(
 ): Promise<DispatchResult> {
   try {
     const path = `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/actions/workflows/${workflowId}/dispatches`;
-    const res = await ghFetch(token, 'POST', path, { ref, inputs }, DISPATCH_API_VERSION);
+    const res = await ghFetch(token, 'POST', path, { ref, inputs }, DISPATCH_API_VERSION, AbortSignal.timeout(SEND_TIMEOUT_MS));
     if (!res.ok) return { status: res.status, error: await errorMessage(res), runId: null, htmlUrl: null };
     if (res.status === 204) return { status: 204, error: null, runId: null, htmlUrl: null };
     const j = (await res.json().catch(() => ({}))) as { workflow_run_id?: number; html_url?: string };

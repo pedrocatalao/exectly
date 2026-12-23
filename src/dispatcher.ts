@@ -70,41 +70,83 @@ export async function armClock(env: Env, clock?: { arm(at: number | null): Promi
   await (clock ?? env.CLOCK.get(env.CLOCK.idFromName('clock'))).arm(at);
 }
 
+/** A run without an answer is looked at this long after it was sent: by then the sending is over (see SENDING_MS). */
+export const CHECK_AFTER_MS = 60_000;
+/** Nothing is sent later than this after its claim. With GitHub's time to answer (SEND_TIMEOUT_MS) it ends before CHECK_AFTER_MS. */
+export const SENDING_MS = 30_000;
+/** A run that can't go out is given up after this long, or when the schedule's next one is due. */
+const GIVE_UP_AFTER_MS = 60 * 60_000;
+
 async function dispatchDue(env: Env, rows: Dispatchable[], now: number): Promise<void> {
   // Claim each schedule by moving next_run_at forward, conditional on it not
   // having moved already. An overlapping tick then can't dispatch it twice.
   // Missed runs are not replayed: a schedule late by hours runs once, now.
-  const claims = rows.map((s) => {
+  // The same transaction writes the run down as pending, so one that's cut off
+  // from here on is found again (see pendingRuns.ts).
+  const claims: { id: number; due: number; next: number; give_up_at: number }[] = [];
+  const invalid: D1PreparedStatement[] = [];
+  for (const s of rows) {
     let next: number | null = null;
-    let invalid: string | null = null;
+    let why = 'This cron expression never matches';
     try {
       next = nextRun(parseCron(s.cron), s.timezone, now);
-      if (next === null) invalid = 'This cron expression never matches';
     } catch (e) {
-      invalid = e instanceof CronError || e instanceof RangeError ? e.message : String(e);
+      why = e instanceof CronError || e instanceof RangeError ? e.message : String(e);
     }
-    const stmt = invalid
-      ? env.DB.prepare(
+    if (next !== null) claims.push({ id: s.id, due: s.next_run_at!, next, give_up_at: Math.min(now + GIVE_UP_AFTER_MS, next) });
+    else {
+      invalid.push(
+        env.DB.prepare(
           `UPDATE schedules SET enabled = 0, next_run_at = NULL, pause_kind = 'invalid', paused_reason = ?, updated_at = ?
             WHERE id = ? AND next_run_at = ?`,
-        ).bind(`Paused: ${invalid}`, now, s.id, s.next_run_at)
-      : env.DB.prepare(`UPDATE schedules SET next_run_at = ?, updated_at = ? WHERE id = ? AND next_run_at = ?`).bind(
-          next,
-          now,
-          s.id,
-          s.next_run_at,
-        );
-    return { s, stmt, invalid };
-  });
+        ).bind(`Paused: ${why}`, now, s.id, s.next_run_at),
+      );
+    }
+  }
 
-  const claimResults = await env.DB.batch(claims.map((c) => c.stmt));
-  const won = claims.filter((c, i) => !c.invalid && claimResults[i].meta.changes === 1).map((c) => c.s);
+  const [claimed] = await env.DB.batch<{ id: number; schedule_id: number }>([
+    env.DB.prepare(
+      `INSERT INTO pending_runs (schedule_id, scheduled_for, claimed_at, tried_at, retry_at, give_up_at)
+       SELECT s.id, s.next_run_at, ?2, ?2, ?3, j.value->>'give_up_at'
+         FROM json_each(?1) j JOIN schedules s ON s.id = j.value->>'id' AND s.next_run_at = j.value->>'due'
+       RETURNING id, schedule_id`,
+    ).bind(JSON.stringify(claims), now, now + CHECK_AFTER_MS),
+    env.DB.prepare(
+      `UPDATE schedules SET next_run_at = j.value->>'next', updated_at = ?2
+         FROM json_each(?1) j WHERE schedules.id = j.value->>'id' AND schedules.next_run_at = j.value->>'due'`,
+    ).bind(JSON.stringify(claims), now),
+    ...invalid,
+  ]);
+  const pending = new Map(claimed.results.map((r) => [r.schedule_id, r.id]));
+  const won = rows.filter((s) => pending.has(s.id));
   if (!won.length) return;
 
-  const results = await Promise.all(won.map((s) => dispatchSchedule(env, s)));
-  const entries = won.map((s, i) => ({ schedule: s, kind: 'schedule' as const, scheduledFor: s.next_run_at ?? now, result: results[i] }));
-  const ids = await recordRuns(env, entries);
-  await announceRefused(env, entries, ids, MAX_NOTICES_PER_TICK);
+  const results = await Promise.all(won.map((s) => dispatchSchedule(env, s, undefined, now + SENDING_MS)));
+  await settle(
+    env,
+    won.map((s, i) => ({ pendingId: pending.get(s.id)!, schedule: s, kind: 'schedule' as const, scheduledFor: s.next_run_at ?? now, result: results[i] })),
+    MAX_NOTICES_PER_TICK,
+  );
+}
+
+type Entry = { schedule: ScheduleRow; kind: 'schedule' | 'manual'; scheduledFor: number; result: Dispatched };
+
+/**
+ * What GitHub answered: a run it took, or refused, is recorded and no longer pending. One it had no answer for
+ * (it's down, slow or rate-limited) stays pending, to be looked at again: it may have started all the same.
+ */
+export async function settle(env: Env, entries: (Entry & { pendingId: number })[], notices: number): Promise<void> {
+  const unanswered = entries.filter((e) => e.result.transient);
+  if (unanswered.length) {
+    await env.DB.prepare(
+      `UPDATE pending_runs SET last_status = j.value->>'status', last_error = j.value->>'error' FROM json_each(?) j WHERE pending_runs.id = j.value->>'id'`,
+    )
+      .bind(JSON.stringify(unanswered.map((e) => ({ id: e.pendingId, status: e.result.status, error: e.result.error }))))
+      .run();
+  }
+  const answered = entries.filter((e) => !e.result.transient);
+  if (!answered.length) return;
+  await announceRefused(env, answered, await recordRuns(env, answered, answered.map((e) => e.pendingId)), notices);
 }
 
 /**
@@ -117,7 +159,7 @@ const MAX_NOTICES_PER_TICK = 8;
  * A dispatch GitHub refused never becomes a run, so no webhook will say it
  * failed: post "failed" for it here, with GitHub's reason.
  */
-export async function announceRefused(env: Env, entries: { schedule: ScheduleRow; result: DispatchResult }[], ids: number[], limit: number): Promise<void> {
+export async function announceRefused(env: Env, entries: { schedule: ScheduleRow; result: DispatchResult & { gaveUp?: boolean } }[], ids: number[], limit: number): Promise<void> {
   const notices = entries
     .filter((e, i) => e.result.error && ids[i])
     .map(({ schedule: s, result }) => ({
@@ -128,7 +170,7 @@ export async function announceRefused(env: Env, entries: { schedule: ScheduleRow
         repo: `${s.owner}/${s.repo}`,
         ref: s.ref,
         url: `${env.APP_URL}/s/${s.id}`,
-        error: `GitHub refused the dispatch${result.status ? ` (${result.status})` : ''}: ${result.error}`,
+        error: result.gaveUp ? result.error : `GitHub refused the dispatch${result.status ? ` (${result.status})` : ''}: ${result.error}`,
       },
     }));
   try {
@@ -139,14 +181,19 @@ export async function announceRefused(env: Env, entries: { schedule: ScheduleRow
 }
 
 /** What a dispatch came to: GitHub's answer, when it went out, and whether a failure was transient (see isTransient). */
-export type Dispatched = DispatchResult & { dispatchedAt: number; transient: boolean };
+export type Dispatched = DispatchResult & {
+  dispatchedAt: number;
+  transient: boolean;
+  /** It was never sent, or not for sure: `error` says so in full. */
+  gaveUp?: boolean;
+};
 
 /**
  * Dispatch a schedule's workflow. Without `userToken` it goes out as the App
  * (GitHub shows exectly-at[bot]); "Run now" passes the person's own token so
- * GitHub shows who started it.
+ * GitHub shows who started it. Not sent once `before` has passed: that counts as no answer.
  */
-export async function dispatchSchedule(env: Env, s: Dispatchable, userToken?: string): Promise<Dispatched> {
+export async function dispatchSchedule(env: Env, s: Dispatchable, userToken?: string, before = Infinity): Promise<Dispatched> {
   const sent = (r: DispatchResult, dispatchedAt: number): Dispatched => ({ ...r, dispatchedAt, transient: isTransient(r.status, r.error) });
   if (userToken) return sent(await dispatchWorkflow(userToken, s.owner, s.repo, s.workflow_id, s.ref, parseInputs(s.inputs_json)), Date.now());
   if (s.installation_id === null) {
@@ -161,6 +208,7 @@ export async function dispatchSchedule(env: Env, s: Dispatchable, userToken?: st
     return sent({ status, error: `Could not get an installation token: ${msg}`, runId: null, htmlUrl: null }, Date.now());
   }
   const dispatchedAt = Date.now();
+  if (dispatchedAt > before) return sent({ status: 0, error: 'Exectly took too long to send it', runId: null, htmlUrl: null }, dispatchedAt);
   return sent(await dispatchWorkflow(token, s.owner, s.repo, s.workflow_id, s.ref, parseInputs(s.inputs_json)), dispatchedAt);
 }
 
@@ -172,32 +220,30 @@ function parseInputs(json: string): Record<string, string> {
   }
 }
 
-export async function recordRuns(
-  env: Env,
-  entries: { schedule: ScheduleRow; kind: 'schedule' | 'manual'; scheduledFor: number; result: Dispatched }[],
-): Promise<number[]> {
-  const res = await env.DB.batch(
-    entries.map((e) =>
-      env.DB.prepare(
-        `INSERT INTO runs (schedule_id, kind, scheduled_for, dispatched_at, dispatch_status, error, workflow_run_id, html_url, status, transient)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT DO NOTHING
-         RETURNING id`,
-      ).bind(
-        e.schedule.id,
-        e.kind,
-        e.scheduledFor,
-        e.result.dispatchedAt,
-        e.result.status,
-        e.result.error,
-        e.result.runId,
-        e.result.htmlUrl,
-        e.result.error ? null : 'queued',
-        e.result.transient ? 1 : 0,
-      ),
-    ),
-  );
-  return res.map((r) => ((r.results[0] as { id?: number } | undefined)?.id ?? 0));
+/** Record these runs, one per schedule, and drop their pending rows in the same transaction. Returns their ids (0 for one already recorded). */
+export async function recordRuns(env: Env, entries: Entry[], pendingIds: number[] = []): Promise<number[]> {
+  const rows = entries.map((e) => ({
+    schedule_id: e.schedule.id,
+    kind: e.kind,
+    scheduled_for: e.scheduledFor,
+    dispatched_at: e.result.dispatchedAt,
+    dispatch_status: e.result.status,
+    error: e.result.error,
+    workflow_run_id: e.result.runId,
+    html_url: e.result.htmlUrl,
+    status: e.result.error ? null : 'queued',
+    // Neither counts toward the ten failures that pause a schedule.
+    transient: e.result.transient || e.result.gaveUp ? 1 : 0,
+  }));
+  const cols = ['schedule_id', 'kind', 'scheduled_for', 'dispatched_at', 'dispatch_status', 'error', 'workflow_run_id', 'html_url', 'status', 'transient'];
+  const [recorded] = await env.DB.batch<{ id: number; schedule_id: number }>([
+    env.DB.prepare(
+      `INSERT INTO runs (${cols.join(', ')}) SELECT ${cols.map((c) => `value->>'${c}'`).join(', ')} FROM json_each(?) WHERE true
+       ON CONFLICT DO NOTHING RETURNING id, schedule_id`,
+    ).bind(JSON.stringify(rows)),
+    env.DB.prepare(`DELETE FROM pending_runs WHERE id IN (SELECT value FROM json_each(?))`).bind(JSON.stringify(pendingIds)),
+  ]);
+  return entries.map((e) => recorded.results.find((r) => r.schedule_id === e.schedule.id)?.id ?? 0);
 }
 
 /**

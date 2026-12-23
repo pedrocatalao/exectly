@@ -36,7 +36,7 @@ export interface Env {
 /**
  * Free plan: 50 subrequests and 50 D1 queries per invocation. A tick spends
  * up to one token fetch plus one dispatch per schedule (≤ 40 subrequests), and
- * one select + one claim + one insert per schedule (≤ 41 queries).
+ * a handful of queries whatever their number, plus one per schedule with an invalid cron.
  * Anything beyond this stays due and goes out on the next tick (5 seconds later, see armClock).
  */
 export const MAX_DISPATCHES_PER_TICK = 20;
